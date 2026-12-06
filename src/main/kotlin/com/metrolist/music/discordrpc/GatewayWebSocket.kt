@@ -10,13 +10,9 @@ import com.metrolist.music.discordrpc.entities.Presence
 import com.metrolist.music.discordrpc.entities.Ready
 import com.metrolist.music.discordrpc.entities.Resume
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttpConfig
-import io.ktor.client.engine.okhttp.OkHttpEngine
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
-import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
@@ -37,16 +33,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import timber.log.Timber
-import java.util.Collections
 import java.util.Locale
-import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import android.os.Build
-import okhttp3.Protocol
-import okhttp3.Response
 
 // open: the module's unit tests subclass it with a recording/fake gateway (see
 // DiscordRpcConnectionStaleGuardTest) without pulling in a mocking framework.
@@ -57,49 +49,7 @@ open class GatewayWebSocket(
     private val device: String,
     private val gatewayUrl: String = GATEWAY_URL,
     private val clientFactory: () -> HttpClient = {
-        // The default engine (OkHttp) sees the raw upgrade response before Ktor's pipeline
-        // turns a refusal into a bare exception that carries no status or headers: record
-        //
-        // the refusal so establishConnection() can honor a 429 and its Retry-After
-        // (upstream parity: DiscordGateway.onFailure reads both off the OkHttp response).
-        //
-        // A default-argument expression cannot reference instance state, so the capture
-        // lives on a holder registered in the companion, keyed by the engine config.
-        val holder = RefusalHolder()
-        val config = OkHttpConfig().apply {
-            // Root-level offline gate (app-wired): short-circuits before the refusal
-            // recorder so an offline upgrade attempt is one clean 503 and the existing
-            //
-            // reconnect handling takes over.
-            addInterceptor { chain ->
-                val gate = offlineGate
-                if (gate != null && !gate()) {
-                    val request = chain.request()
-                    Timber.tag("DiscordGateway").d("offline: short-circuited ${request.method} ${request.url.encodedPath}")
-                    return@addInterceptor Response.Builder()
-                        .request(request)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(503)
-                        .message("No network connection")
-                        .build()
-                }
-                chain.proceed(chain.request())
-            }
-            addInterceptor { chain ->
-                val response = chain.proceed(chain.request())
-                if (response.code != 101) {
-                    holder.value = UpgradeRefusal(
-                        status = response.code,
-                        retryAfterSeconds = response.header(HttpHeaders.RetryAfter)?.toLongOrNull(),
-                    )
-                }
-                response
-            }
-        }
-        registerRefusalHolder(config, holder)
-        HttpClient(OkHttpEngine(config)) {
-            install(WebSockets)
-        }
+        GatewayHttpClient.create { offlineGate?.invoke() != false }
     },
 ) : CoroutineScope {
     private val job = SupervisorJob()
@@ -163,26 +113,15 @@ open class GatewayWebSocket(
     /** Consecutive failed automatic reconnections; exposed for tests. */
     internal val reconnectAttempts: Int get() = reconnectAttemptsCounter.get()
 
-    /**
-     * The HTTP refusal of the most recent upgrade attempt. In production the OkHttp
-     * interceptor of the default [clientFactory] captures it (a refused upgrade surfaces
-     * in Ktor as a bare exception with no status and no headers); tests set it directly.
-     */
+    /** Refusal read by the connection attempt when Ktor cannot expose the raw response. */
     @Volatile
     internal var lastUpgradeRefusal: UpgradeRefusal? = null
 
-    /** An HTTP refusal of the WebSocket upgrade: status + Retry-After seconds when the header is present. */
+    /** Upgrade response status and optional Retry-After seconds. */
     internal data class UpgradeRefusal(val status: Int, val retryAfterSeconds: Long?)
 
-    /**
-     * Pulls the production interceptor's capture into [lastUpgradeRefusal] and clears the
-     * capture slot. No-op when the engine registered no holder (test fakes, custom engines).
-     */
     internal fun consumeCapturedUpgradeRefusal() {
-        val holder = lookupRefusalHolder(client.engine.config) ?: return
-        val captured = holder.value ?: return
-        holder.value = null
-        lastUpgradeRefusal = captured
+        GatewayHttpClient.consumeUpgradeRefusal(client)?.let { lastUpgradeRefusal = it }
     }
 
     open fun isSessionEstablished(): Boolean = sessionEstablished
@@ -256,14 +195,7 @@ open class GatewayWebSocket(
                 header("Accept-Language", systemLocale)
             }
         } catch (e: Exception) {
-            // Ktor turns a refused upgrade into a bare exception (WebSocketException for
-            // a non-101 status, or a cast failure for the missing session content) that
-            //
-            // carries no status and no headers: the real HTTP refusal lives in
-            // lastUpgradeRefusal, captured by the interceptor of the default clientFactory
-            //
-            // (upstream parity: DiscordGateway.onFailure reads status + Retry-After from
-            // the OkHttp response).
+            // The interceptor sees the response before Ktor converts it to an exception.
             consumeCapturedUpgradeRefusal()
             val refusal = lastUpgradeRefusal
             lastUpgradeRefusal = null
@@ -767,30 +699,5 @@ open class GatewayWebSocket(
 
         internal const val RECONNECT_JITTER = GatewayReconnectPolicy.RECONNECT_JITTER
         internal const val HEARTBEAT_JITTER = GatewayReconnectPolicy.HEARTBEAT_JITTER
-
-        /**
-         * Refusal-capture holders for the default [clientFactory], keyed by the owning
-         * client's engine config. A constructor default-argument expression cannot write
-         * instance state, so the interceptor registers its holder here and
-         * [consumeCapturedUpgradeRefusal] looks it up through the engine config.
-         */
-        private val refusalHolders = Collections.synchronizedMap(WeakHashMap<Any, RefusalHolder>())
-
-        private fun registerRefusalHolder(config: Any, holder: RefusalHolder) {
-            refusalHolders[config] = holder
-        }
-
-        private fun lookupRefusalHolder(config: Any): RefusalHolder? =
-            refusalHolders[config]
     }
-}
-
-/**
- * Single mutable slot for [GatewayWebSocket.UpgradeRefusal], written by the OkHttp
- * interceptor of the default [GatewayWebSocket.clientFactory] and read by
- * [GatewayWebSocket.consumeCapturedUpgradeRefusal].
- */
-internal class RefusalHolder {
-    @Volatile
-    var value: GatewayWebSocket.UpgradeRefusal? = null
 }
