@@ -41,8 +41,6 @@ import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.abs
-import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -626,54 +624,16 @@ open class GatewayWebSocket(
         }
     }
 
-    /**
-     * Delay before the next reconnection attempt (upstream parity: DiscordGateway.reconnectDelayMs
-     * + parseRetryAfter): a 429 rate-limited close waits the imposed Retry-After, never below 60 s;
-     * any other failure uses the current exponential backoff with ±25 % jitter. Pure, exposed for
-     * unit tests.
-     */
     internal fun reconnectDelayFor(rateLimited: Boolean, retryAfterSeconds: Long?, currentDelay: Duration): Duration =
-        when {
-            rateLimited ->
-                ((retryAfterSeconds ?: MIN_RATE_LIMIT_DELAY_SECONDS).coerceAtLeast(MIN_RATE_LIMIT_DELAY_SECONDS) * 1000L).milliseconds
-            else -> applyJitter(currentDelay)
-        }
+        GatewayReconnectPolicy.reconnectDelayFor(rateLimited, retryAfterSeconds, currentDelay)
 
-    /**
-     * ±[ratio] jitter on a delay (upstream parity: DiscordGateway.applyJitter with ratio 0.25 on
-     * the reconnect backoff) — de-synchronizes reconnects so a fleet of devices does not retry on
-     * the same tick.
-     */
-    internal fun applyJitter(base: Duration, ratio: Double = RECONNECT_JITTER): Duration {
-        val ms = base.inWholeMilliseconds
-        if (ms <= 0L) return base
-        val delta = (ms * ratio).toLong()
-        if (delta <= 0L) return base
-        val offset = Random.nextLong(delta + 1)
-        return (ms + if (Random.nextBoolean()) offset else -offset).coerceAtLeast(0).milliseconds
-    }
+    internal fun applyJitter(base: Duration, ratio: Double = RECONNECT_JITTER): Duration =
+        GatewayReconnectPolicy.applyJitter(base, ratio)
 
-    /**
-     * ±[ratio] jitter on the heartbeat interval (upstream parity: DiscordGateway.applyJitter
-     * L481-488 with JITTER_RATIO 0.05, L406). Computed once per session by
-     * [startHeartbeatLoop] and reused at every tick. Pure, exposed for unit tests.
-     */
-    internal fun applyHeartbeatJitter(interval: Long, ratio: Double = HEARTBEAT_JITTER): Long {
-        if (interval <= 0L) return interval
-        val delta = (interval * ratio).toLong()
-        if (delta <= 0L) return interval
-        val offset = abs(Random.nextLong(delta + 1))
-        val sign = if (Random.nextBoolean()) -1L else 1L
-        return interval + sign * offset
-    }
+    internal fun applyHeartbeatJitter(interval: Long, ratio: Double = HEARTBEAT_JITTER): Long =
+        GatewayReconnectPolicy.applyHeartbeatJitter(interval, ratio)
 
-    /**
-     * Which close codes allow an automatic reconnection (upstream parity:
-     * DiscordReconnectStrategy.decide, minus the OAuth refresh actions this fork never had).
-     * 1000 (clean remote close), 4004 (invalid token), 4014 (invalid shard) are terminal.
-     * Pure, exposed for unit tests; handleDisconnect() is built on the same table.
-     */
-    internal fun reconnectsOnClose(code: Int): Boolean = code !in setOf(1000, 4004, 4014)
+    internal fun reconnectsOnClose(code: Int): Boolean = GatewayReconnectPolicy.reconnectsOnClose(code)
 
     open suspend fun updatePresence(presence: Presence, staleCheck: (() -> Boolean)? = null) {
         Timber.tag(tag).d("updatePresence: waiting for sessionEstablished...")
@@ -805,14 +765,8 @@ open class GatewayWebSocket(
         /** Automatic reconnections allowed before the gateway gives up (upstream parity). */
         internal const val MAX_RECONNECT_ATTEMPTS = 7
 
-        /** ±25 % jitter on the reconnect backoff (upstream parity: applyJitter(base, 0.25)). */
-        internal const val RECONNECT_JITTER = 0.25
-
-        /** ±5 % jitter on the heartbeat interval, computed once per session (upstream parity: JITTER_RATIO 0.05). */
-        internal const val HEARTBEAT_JITTER = 0.05
-
-        /** A 429 without a usable Retry-After waits at least this long (upstream parity: 60 s floor). */
-        private const val MIN_RATE_LIMIT_DELAY_SECONDS = 60L
+        internal const val RECONNECT_JITTER = GatewayReconnectPolicy.RECONNECT_JITTER
+        internal const val HEARTBEAT_JITTER = GatewayReconnectPolicy.HEARTBEAT_JITTER
 
         /**
          * Refusal-capture holders for the default [clientFactory], keyed by the owning
