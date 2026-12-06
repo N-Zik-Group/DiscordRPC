@@ -419,45 +419,15 @@ class DiscordRpcConnection(
         if (image.isBlank()) return null
         return if (image.startsWith("mp:") || image.startsWith("http")) {
             ArtworkCache.getOrFetch(image) {
-                if (image.startsWith("mp:")) {
-                    Timber.tag(tag).d("Image already mp: — $image")
-                    image
-                } else {
-                    val fetcher = externalAssetFetcher
-                    // The seam must distinguish "no fetcher" from "fetcher returned null"
-                    // (a failed upload): an elvis fallback would route a null seam result
-                    //
-                    // to the real network path. The real upload runs directly in this
-                    // resolution job (no sibling scope), so a cancelled resolution cancels
-                    //
-                    // the HTTP request as well.
-                    val asset = if (fetcher != null) {
-                        fetcher(image)
-                    } else {
-                        Timber.tag(tag).d("Fetching external asset for: $image")
-                        fetchExternalAsset(
-                            client = httpClient,
-                            applicationId = DiscordRpc.APPLICATION_ID,
-                            token = token,
-                            imageUrl = image,
-                            userAgent = userAgent,
-                            superPropertiesBase64 = superPropertiesBase64,
-                        )
-                    }
-                    if (asset != null) {
-                        Timber.tag(tag).i("External asset uploaded: $image -> $asset")
-                    } else {
-                        // A failed upload must NOT fall back to the raw URL: the raw URL
-                        // is not renderable by Discord, and getOrFetch would CACHE it —
-                        //
-                        // poisoning the resolution for this artwork forever (the image
-                        // would stay dead until a token change / connection recreation).
-                        //
-                        // Null keeps the phase-1 text-only presence; the next update
-                        // retries the upload (cache miss).
-                        Timber.tag(tag).w("External asset upload failed for: $image — not cached, retrying on the next update")
-                    }
-                    asset
+                resolveArtworkAsset(image, externalAssetFetcher) {
+                    fetchExternalAsset(
+                        client = httpClient,
+                        applicationId = DiscordRpc.APPLICATION_ID,
+                        token = token,
+                        imageUrl = image,
+                        userAgent = userAgent,
+                        superPropertiesBase64 = superPropertiesBase64,
+                    )
                 }
             }
         } else {

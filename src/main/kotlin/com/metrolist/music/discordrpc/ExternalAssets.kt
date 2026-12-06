@@ -26,6 +26,33 @@ private data class ExternalAssetResponse(
     val externalAssetPath: String? = null,
 )
 
+internal suspend fun resolveArtworkAsset(
+    image: String,
+    fetcher: (suspend (String) -> String?)?,
+    upload: suspend () -> String?,
+): String? {
+    val tag = "DiscordRpc"
+    if (image.startsWith("mp:")) {
+        Timber.tag(tag).d("Image already mp: - $image")
+        return image
+    }
+
+    // An injected fetcher returning null represents a failed upload.
+    val asset = if (fetcher != null) {
+        fetcher(image)
+    } else {
+        Timber.tag(tag).d("Fetching external asset for: $image")
+        upload()
+    }
+    if (asset != null) {
+        Timber.tag(tag).i("External asset uploaded: $image -> $asset")
+    } else {
+        // A cache miss keeps the text-only presence and lets the next update retry.
+        Timber.tag(tag).w("External asset upload failed for: $image - not cached, retrying on the next update")
+    }
+    return asset
+}
+
 suspend fun fetchExternalAsset(
     client: HttpClient,
     applicationId: String,
