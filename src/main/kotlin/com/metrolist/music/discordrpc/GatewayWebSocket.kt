@@ -1,14 +1,10 @@
 package com.metrolist.music.discordrpc
 
-import com.metrolist.music.discordrpc.entities.ClientState
 import com.metrolist.music.discordrpc.entities.HeartbeatResponse
-import com.metrolist.music.discordrpc.entities.Identify
-import com.metrolist.music.discordrpc.entities.IdentifyProperties
 import com.metrolist.music.discordrpc.entities.OpCode
 import com.metrolist.music.discordrpc.entities.Payload
 import com.metrolist.music.discordrpc.entities.Presence
 import com.metrolist.music.discordrpc.entities.Ready
-import com.metrolist.music.discordrpc.entities.Resume
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocketSession
@@ -38,7 +34,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import android.os.Build
 
 // open: the module's unit tests subclass it with a recording/fake gateway (see
 // DiscordRpcConnectionStaleGuardTest) without pulling in a mocking framework.
@@ -450,39 +445,18 @@ open class GatewayWebSocket(
     }
 
     private suspend fun sendIdentify() {
-        val props = IdentifyProperties(
-            os = os,
-            browser = browser,
-            device = device,
-            systemLocale = Locale.getDefault().toString(),
-            clientVersion = "314.13 - Stable",
-            releaseChannel = "googleRelease",
-            osVersion = Build.VERSION.RELEASE,
-            osSdkVersion = Build.VERSION.SDK_INT.toString(),
-            clientBuildNumber = 314013,
-        )
+        val payload = identifyPayload(token, os, browser, device)
         Timber.tag(tag).i("-> IDENTIFY: os=$os browser=$browser device=$device")
-        send(
-            op = OpCode.IDENTIFY,
-            d = Identify(
-                token = token,
-                properties = props,
-                presence = Presence(status = "online", since = null, afk = false),
-                clientState = ClientState(),
-            ),
-        )
+        send(op = OpCode.IDENTIFY, d = payload)
     }
 
     private suspend fun sendResume(sid: String) {
         Timber.tag(tag).i("-> RESUME: sessionId=$sid seq=$sequence")
-        send(
-            op = OpCode.RESUME,
-            d = Resume(token = token, sessionId = sid, seq = sequence),
-        )
+        send(op = OpCode.RESUME, d = resumePayload(token, sid, sequence))
     }
 
     private suspend fun sendHeartbeat() {
-        val seq = if (sequence == 0) null else sequence
+        val seq = heartbeatPayload(sequence)
         Timber.tag(tag).v("-> HEARTBEAT seq=$seq")
         send(op = OpCode.HEARTBEAT, d = seq)
     }
