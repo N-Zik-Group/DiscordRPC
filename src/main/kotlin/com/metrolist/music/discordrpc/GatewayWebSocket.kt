@@ -24,10 +24,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
 import timber.log.Timber
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -608,13 +606,8 @@ open class GatewayWebSocket(
 
     private suspend inline fun <reified T> send(op: OpCode, d: T?) {
         if (session?.isActive == true) {
-            val payload = json.encodeToString(
-                Payload(
-                    op = op,
-                    d = if (d != null) json.encodeToJsonElement(d) else null,
-                ),
-            )
-            session?.send(Frame.Text(payload))
+            val frame = encodeGatewayFrame(json, op, d)
+            session?.send(frame)
         } else {
             Timber.tag(tag).w("Cannot send ${op.name}: session is not active")
         }
