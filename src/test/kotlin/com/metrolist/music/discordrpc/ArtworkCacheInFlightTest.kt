@@ -63,7 +63,7 @@ class ArtworkCacheInFlightTest {
                 "mp:never"
             }
         }
-        val joiner = async(dispatcher) {
+        async(dispatcher) {
             ArtworkCache.getOrFetch("retry-key") {
                 fetches++
                 "mp:stale"
