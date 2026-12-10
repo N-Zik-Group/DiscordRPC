@@ -10,9 +10,7 @@ import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.header
 import io.ktor.websocket.CloseReason
-import io.ktor.websocket.Frame
 import io.ktor.websocket.close
-import io.ktor.websocket.readText
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,7 +18,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -216,34 +213,7 @@ open class GatewayWebSocket(
         _reconnectAbandoned.update { false }
         Timber.tag(tag).i("WebSocket connected to $url")
 
-        try {
-            ws.incoming.receiveAsFlow().collect { frame ->
-                // Stale-frame guard: a frame delivered from a session that has already been
-                // superseded by a newer connection must not be processed (upstream parity:
-                //
-                // onMessage checks wsId == activeWebSocketId).
-                if (generation != sessionGeneration.get()) {
-                    Timber.tag(tag).w("Ignoring frame from stale session (generation=$generation, active=${sessionGeneration.get()})")
-                    return@collect
-                }
-                when (frame) {
-                    is Frame.Text -> {
-                        val text = frame.readText()
-                        try {
-                            val payload = json.decodeFromString<Payload>(text)
-                            handlePayload(payload)
-                        } catch (e: Exception) {
-                            Timber.tag(tag).w(e, "Failed to decode payload (${text.length} bytes)")
-                        }
-                    }
-                    else -> {
-                        Timber.tag(tag).v("Ignored frame type: ${frame::class.simpleName}")
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Timber.tag(tag).e(e, "WebSocket receive flow ended with exception")
-        }
+        collectGatewayIncomingFrames(ws.incoming, json, generation, sessionGeneration::get, tag, ::handlePayload)
 
         if (!intentionalClose) {
             Timber.tag(tag).d("WebSocket receive flow ended normally, handling disconnect")
