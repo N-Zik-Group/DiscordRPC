@@ -277,30 +277,22 @@ open class GatewayWebSocket(
         heartbeatInterval = hello.heartbeatInterval
         Timber.tag(tag).i("HELLO: heartbeat_interval=${heartbeatInterval}ms")
 
-        if (sessionId != null && sequence > 0) {
-            // Resume: keep the upstream order (jittered first heartbeat, then RESUME).
-            val jitter = (0..<heartbeatInterval).random()
-            Timber.tag(tag).d("First heartbeat with jitter=${jitter}ms")
-            delay(jitter)
-            sendHeartbeat()
-            heartbeat.start()
-            Timber.tag(tag).i("Resuming session: sessionId=$sessionId seq=$sequence")
-            sendResume(sessionId!!)
-        } else {
-            // Fresh session: no jitter on the first heartbeat. The gateway only completes
-            // the identify (READY) once it has received the first heartbeat, so parking
-            //
-            // it behind the full HELLO jitter (up to heartbeat_interval, ~42 s) delayed
-            // READY — and with it the first presence update — by the same amount. The
-            //
-            // server answers the early heartbeat with a HEARTBEAT_ACK as usual; the loop
-            // below keeps the jittered interval.
-            Timber.tag(tag).i("Sending Identify (fresh session)")
-            sendIdentify()
-            Timber.tag(tag).d("First heartbeat sent immediately (no jitter)")
-            sendHeartbeat()
-            heartbeat.start()
-        }
+        heartbeat.startHandshake(
+            shouldResume = sessionId != null && sequence > 0,
+            sendIdentify = {
+                Timber.tag(tag).i("Sending Identify (fresh session)")
+                sendIdentify()
+            },
+            sendResume = {
+                Timber.tag(tag).i("Resuming session: sessionId=$sessionId seq=$sequence")
+                // Resume reads the live ID after the heartbeat. A reset invalidates this attempt.
+                sendResume(sessionId!!)
+            },
+            onFirstHeartbeat = { jitter ->
+                if (jitter == null) Timber.tag(tag).d("First heartbeat sent immediately (no jitter)")
+                else Timber.tag(tag).d("First heartbeat with jitter=${jitter}ms")
+            },
+        )
     }
 
     private suspend fun handleDispatch(payload: Payload) {

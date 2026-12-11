@@ -20,7 +20,31 @@ internal class GatewayHeartbeat(
     private var heartbeatWatchdogJob: Job? = null
     private var lastHeartbeatAckReceivedAt = 0L
 
-    fun start() {
+    suspend fun startHandshake(
+        shouldResume: Boolean,
+        sendIdentify: suspend () -> Unit,
+        sendResume: suspend () -> Unit,
+        onFirstHeartbeat: (jitter: Long?) -> Unit,
+    ) {
+        if (shouldResume) {
+            // Keep the upstream order: jittered first heartbeat, then RESUME.
+            val jitter = (0..<interval()).random()
+            onFirstHeartbeat(jitter)
+            delay(jitter)
+            sendHeartbeat()
+            start()
+            sendResume()
+        } else {
+            // READY needs the first heartbeat. Send it immediately after IDENTIFY so the
+            // full HELLO jitter does not delay READY and the first presence update.
+            sendIdentify()
+            onFirstHeartbeat(null)
+            sendHeartbeat()
+            start()
+        }
+    }
+
+    private fun start() {
         startHeartbeatLoop()
         startHeartbeatWatchdog()
     }
