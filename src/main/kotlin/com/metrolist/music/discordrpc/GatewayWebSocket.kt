@@ -536,11 +536,7 @@ open class GatewayWebSocket(
             return
         }
         Timber.tag(tag).d("updatePresence: session ready after ${System.currentTimeMillis() - startTime}ms")
-        // Upstream parity (buildPresenceUpdate since: Long = 0): the presence update always
-        // encodes `since` as 0 — Discord manages the "online since" itself; a null would
-        //
-        // serialize as `"since": null` (explicitNulls is on by default) and reset the timer.
-        val presenceToSend = presence.copy(since = presence.since ?: 0L)
+        val presenceToSend = normalizePresencePayload(presence)
         lastPresence = presenceToSend
         Timber.tag(tag).i("-> PRESENCE_UPDATE: activities=${presenceToSend.activities.size}")
         send(op = OpCode.PRESENCE_UPDATE, d = presenceToSend)
@@ -556,12 +552,7 @@ open class GatewayWebSocket(
     open suspend fun clearPresence() {
         if (sessionEstablished) {
             Timber.tag(tag).i("-> PRESENCE_UPDATE (clearing)")
-            // since = 0 parity: the clearing op 3 carries the same defaults as a normal
-            // presence update (upstream: clear() → buildPresenceUpdate since: 0).
-            send(
-                op = OpCode.PRESENCE_UPDATE,
-                d = Presence(activities = emptyList(), since = 0L, status = "online", afk = false),
-            )
+            send(op = OpCode.PRESENCE_UPDATE, d = clearPresencePayload())
         }
         // Forget the previous presence so a reconnection (READY/RESUMED dispatch)
         // never re-sends an activity the app no longer wants: resendLastPresence()
