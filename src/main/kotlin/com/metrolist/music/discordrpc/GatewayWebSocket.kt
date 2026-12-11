@@ -57,16 +57,27 @@ open class GatewayWebSocket(
     private var sequence = 0
     private var resumeUrl: String? = null
     private var heartbeatInterval = 0L
-    private var heartbeatJob: Job? = null
     private var connected = false
     private var sessionEstablished = false
     private var reconnectionJob: Job? = null
     private var currentReconnectDelay = INITIAL_RECONNECT_DELAY
     private var intentionalClose = false
     private var closed = false
-    private var lastHeartbeatAckReceivedAt = 0L
-    private var heartbeatWatchdogJob: Job? = null
-    private var lastPresence: Presence? = null
+    private val heartbeat = GatewayHeartbeat(
+        scope = this,
+        tag = tag,
+        interval = { heartbeatInterval },
+        connected = { connected },
+        applyJitter = { applyHeartbeatJitter(it) },
+        sendHeartbeat = ::sendHeartbeat,
+        reconnect = ::handleReconnect,
+    )
+    private val presenceState = GatewayPresence(
+        tag = tag,
+        sessionEstablished = { sessionEstablished },
+        closedOrAbandoned = { closed || _reconnectAbandoned.value },
+        send = { send(op = OpCode.PRESENCE_UPDATE, d = it) },
+    )
 
     private val _reconnectAbandoned = MutableStateFlow(false)
 
@@ -152,8 +163,7 @@ open class GatewayWebSocket(
         //
         // the stale-generation guard and would never cancel them (they are siblings of the
         // scope, not children of the superseded attempt).
-        heartbeatJob?.cancel()
-        heartbeatWatchdogJob?.cancel()
+        heartbeat.cancel()
         reconnectionJob?.cancel()
         reconnectionJob = launch {
             try {
@@ -254,7 +264,7 @@ open class GatewayWebSocket(
                 handleHello(payload)
             }
             OpCode.HEARTBEAT_ACK -> {
-                lastHeartbeatAckReceivedAt = System.currentTimeMillis()
+                heartbeat.acknowledge()
                 Timber.tag(tag).v("<- HEARTBEAT_ACK")
             }
             else -> {
@@ -274,8 +284,7 @@ open class GatewayWebSocket(
             Timber.tag(tag).d("First heartbeat with jitter=${jitter}ms")
             delay(jitter)
             sendHeartbeat()
-            startHeartbeatLoop()
-            startHeartbeatWatchdog()
+            heartbeat.start()
             Timber.tag(tag).i("Resuming session: sessionId=$sessionId seq=$sequence")
             sendResume(sessionId!!)
         } else {
@@ -291,8 +300,7 @@ open class GatewayWebSocket(
             sendIdentify()
             Timber.tag(tag).d("First heartbeat sent immediately (no jitter)")
             sendHeartbeat()
-            startHeartbeatLoop()
-            startHeartbeatWatchdog()
+            heartbeat.start()
         }
     }
 
@@ -306,12 +314,12 @@ open class GatewayWebSocket(
                 resumeUrl = ready.resumeGatewayUrl
                 sessionEstablished = true
                 Timber.tag(tag).i("READY received")
-                resendLastPresence()
+                presenceState.resend()
             }
             "RESUMED" -> {
                 sessionEstablished = true
                 Timber.tag(tag).i("RESUMED — session re-established")
-                resendLastPresence()
+                presenceState.resend()
             }
             else -> {
                 Timber.tag(tag).d("Unhandled dispatch: ${payload.t}")
@@ -353,8 +361,7 @@ open class GatewayWebSocket(
             Timber.tag(tag).w("Ignoring stale disconnect (generation=$generation, active=${sessionGeneration.get()})")
             return
         }
-        heartbeatJob?.cancel()
-        heartbeatWatchdogJob?.cancel()
+        heartbeat.cancel()
         connected = false
         sessionEstablished = false
         // Read the close reason from the session that actually closed, not from `session`
@@ -429,40 +436,6 @@ open class GatewayWebSocket(
         send(op = OpCode.HEARTBEAT, d = seq)
     }
 
-    private fun startHeartbeatLoop() {
-        heartbeatJob?.cancel()
-        // Computed once per session: the jittered interval is stable for the whole loop
-        // (upstream parity: startHeartbeat L406/L412 — a single applyJitter result reused
-        //
-        // at every tick), which de-synchronizes the fleet's heartbeats without drifting
-        // the per-session cadence.
-        val jitteredInterval = applyHeartbeatJitter(heartbeatInterval)
-        heartbeatJob = launch {
-            Timber.tag(tag).d("Heartbeat loop started (interval=${heartbeatInterval}ms, jittered=${jitteredInterval}ms)")
-            lastHeartbeatAckReceivedAt = System.currentTimeMillis()
-            while (isActive) {
-                delay(jitteredInterval)
-                sendHeartbeat()
-            }
-            Timber.tag(tag).d("Heartbeat loop ended")
-        }
-    }
-
-    private fun startHeartbeatWatchdog() {
-        heartbeatWatchdogJob?.cancel()
-        heartbeatWatchdogJob = launch {
-            val threshold = (heartbeatInterval * 2).coerceAtLeast(10_000L)
-            while (isActive) {
-                delay(threshold)
-                val elapsed = System.currentTimeMillis() - lastHeartbeatAckReceivedAt
-                if (elapsed >= threshold && connected) {
-                    Timber.tag(tag).w("Heartbeat ACK not received for ${elapsed}ms — forcing reconnect")
-                    handleReconnect()
-                }
-            }
-        }
-    }
-
     /**
      * Counts one automatic reconnection attempt against [MAX_RECONNECT_ATTEMPTS].
      * Returns false — and marks the gateway abandoned — once the budget is spent,
@@ -509,61 +482,10 @@ open class GatewayWebSocket(
 
     internal fun reconnectsOnClose(code: Int): Boolean = GatewayReconnectPolicy.reconnectsOnClose(code)
 
-    open suspend fun updatePresence(presence: Presence, staleCheck: (() -> Boolean)? = null) {
-        Timber.tag(tag).d("updatePresence: waiting for sessionEstablished...")
-        val startTime = System.currentTimeMillis()
-        var waited = 0L
-        while (!sessionEstablished) {
-            delay(10.milliseconds)
-            waited += 10
-            if (waited > 30_000L) {
-                Timber.tag(tag).w("updatePresence: timed out waiting for session (30s)")
-                return
-            }
-            // close() released the client, or the gateway abandoned its retry budget:
-            // the session can never come up — do not sit out the full 30 s for nothing.
-            if (closed || _reconnectAbandoned.value) {
-                Timber.tag(tag).w("updatePresence: gateway closed or abandoned while waiting — aborting early")
-                return
-            }
-        }
-        // The wait above can take up to 30s: re-validate staleness right before
-        // writing, not only at the call site, or a superseded presence could still
-        //
-        // land after a newer activity/clear arrived during the wait.
-        if (staleCheck != null && !staleCheck()) {
-            Timber.tag(tag).w("updatePresence: superseded while waiting for session — skipping")
-            return
-        }
-        Timber.tag(tag).d("updatePresence: session ready after ${System.currentTimeMillis() - startTime}ms")
-        val presenceToSend = normalizePresencePayload(presence)
-        lastPresence = presenceToSend
-        Timber.tag(tag).i("-> PRESENCE_UPDATE: activities=${presenceToSend.activities.size}")
-        send(op = OpCode.PRESENCE_UPDATE, d = presenceToSend)
-        Timber.tag(tag).d("updatePresence: sent in ${System.currentTimeMillis() - startTime}ms")
-    }
+    open suspend fun updatePresence(presence: Presence, staleCheck: (() -> Boolean)? = null) =
+        presenceState.update(presence, staleCheck)
 
-    private suspend fun resendLastPresence() {
-        val presence = lastPresence ?: return
-        Timber.tag(tag).i("Re-sending last presence after session recovery")
-        send(op = OpCode.PRESENCE_UPDATE, d = presence)
-    }
-
-    open suspend fun clearPresence() {
-        if (sessionEstablished) {
-            Timber.tag(tag).i("-> PRESENCE_UPDATE (clearing)")
-            send(op = OpCode.PRESENCE_UPDATE, d = clearPresencePayload())
-        }
-        // Forget the previous presence so a reconnection (READY/RESUMED dispatch)
-        // never re-sends an activity the app no longer wants: resendLastPresence()
-        //
-        // would otherwise resurrect a stale "Browsing" status after the user
-        // disabled it. Clearing while the session is down must also drop the
-        //
-        // memory, or the next READY dispatch re-sends it.
-        lastPresence = null
-        Timber.tag(tag).d("clearPresence: lastPresence cleared (no stale re-send on reconnect)")
-    }
+    open suspend fun clearPresence() = presenceState.clear()
 
     private suspend inline fun <reified T> send(op: OpCode, d: T?) {
         if (session?.isActive == true) {
@@ -586,8 +508,7 @@ open class GatewayWebSocket(
         // ignored by handleDisconnect instead of resetting state or scheduling anything.
         sessionGeneration.incrementAndGet()
         reconnectionJob?.cancel()
-        heartbeatJob?.cancel()
-        heartbeatWatchdogJob?.cancel()
+        heartbeat.cancel()
         launch {
             try {
                 session?.close()
