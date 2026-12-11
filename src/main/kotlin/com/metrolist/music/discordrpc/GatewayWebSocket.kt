@@ -27,7 +27,6 @@ import timber.log.Timber
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 // open: the module's unit tests subclass it with a recording/fake gateway (see
@@ -371,48 +370,41 @@ open class GatewayWebSocket(
         val message = reason?.message ?: "unknown"
         Timber.tag(tag).w("Disconnected: code=$code reason=$message")
 
-        when {
-            code == 1000 -> {
-                // Clean remote close: the session is over on purpose — reset and stay offline
-                // (upstream parity: handleClose code 1000 && remote). A manual connect() or the
-                //
-                // next setActivity re-establishes the connection.
+        when (GatewayReconnectPolicy.remoteCloseAction(code)) {
+            RemoteCloseAction.CLEAN -> {
+                // A manual connect() or the next setActivity can re-establish the connection.
                 Timber.tag(tag).i("Clean remote close (1000) — resetting session, no reconnect")
                 sessionId = null
                 sequence = 0
                 resumeUrl = null
             }
-            code == 4004 -> {
+            RemoteCloseAction.INVALID_TOKEN -> {
                 Timber.tag(tag).e("Token invalid (4004) — will not reconnect")
-                // Surface the terminal error (item 9) and reset the session state: without
-                // the reset, a later connect() would reuse the stale resumeUrl and send an
-                //
-                // obsolete RESUME (L294-300 equivalent) for a dead token.
+                // A later connect() must not try to resume a session associated with a dead token.
                 _terminalCloseCode.update { 4004 }
                 sessionId = null
                 sequence = 0
                 resumeUrl = null
             }
-            !reconnectsOnClose(code) -> {
-                // 4014 (invalid shard — upstream SurfaceFatal) and any other terminal code.
+            RemoteCloseAction.FATAL -> {
                 Timber.tag(tag).e("Close code $code — fatal, will not reconnect")
             }
-            code == 4006 || code == 4008 -> {
+            RemoteCloseAction.RESET_AND_RETRY -> {
                 Timber.tag(tag).i("Session invalidated ($code), clearing state and reconnecting")
                 sessionId = null
                 sequence = 0
                 resumeUrl = null
                 scheduleReconnection()
             }
-            code == 4000 -> {
+            RemoteCloseAction.RETRY_IMMEDIATELY -> {
                 Timber.tag(tag).d("Close code 4000 — immediate reconnect")
                 if (beginReconnectionAttempt()) {
-                    delay(200.milliseconds)
+                    delay(GatewayReconnectPolicy.IMMEDIATE_RECONNECT_DELAY)
                     // Automatic reconnect: must NOT reset the budget (see connect()).
                     connectInternal()
                 }
             }
-            else -> {
+            RemoteCloseAction.RETRY_WITH_BACKOFF -> {
                 Timber.tag(tag).d("Close code $code — scheduling reconnection")
                 scheduleReconnection()
             }

@@ -5,10 +5,20 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
+internal enum class RemoteCloseAction(val reconnects: Boolean) {
+    CLEAN(false),
+    INVALID_TOKEN(false),
+    FATAL(false),
+    RESET_AND_RETRY(true),
+    RETRY_IMMEDIATELY(true),
+    RETRY_WITH_BACKOFF(true),
+}
+
 internal object GatewayReconnectPolicy {
     const val RECONNECT_JITTER = 0.25
     const val HEARTBEAT_JITTER = 0.05
     private const val MIN_RATE_LIMIT_DELAY_SECONDS = 60L
+    val IMMEDIATE_RECONNECT_DELAY = 200.milliseconds
 
     /** Honor rate limits with a 60-second floor, or jitter the current backoff. */
     fun reconnectDelayFor(rateLimited: Boolean, retryAfterSeconds: Long?, currentDelay: Duration): Duration =
@@ -39,6 +49,15 @@ internal object GatewayReconnectPolicy {
         return interval + sign * offset
     }
 
-    /** Clean remote close, invalid token and invalid shard are terminal. */
-    fun reconnectsOnClose(code: Int): Boolean = code !in setOf(1000, 4004, 4014)
+    fun remoteCloseAction(code: Int): RemoteCloseAction =
+        when (code) {
+            1000 -> RemoteCloseAction.CLEAN
+            4004 -> RemoteCloseAction.INVALID_TOKEN
+            4014 -> RemoteCloseAction.FATAL
+            4006, 4008 -> RemoteCloseAction.RESET_AND_RETRY
+            4000 -> RemoteCloseAction.RETRY_IMMEDIATELY
+            else -> RemoteCloseAction.RETRY_WITH_BACKOFF
+        }
+
+    fun reconnectsOnClose(code: Int): Boolean = remoteCloseAction(code).reconnects
 }
