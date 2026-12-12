@@ -13,9 +13,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.close
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -58,8 +56,7 @@ open class GatewayWebSocket(
     private var heartbeatInterval = 0L
     private var connected = false
     private var sessionEstablished = false
-    private var reconnectionJob: Job? = null
-    private var currentReconnectDelay = INITIAL_RECONNECT_DELAY
+    private val reconnectScheduler = GatewayReconnectScheduler(this, tag, ::connectInternal)
     private var intentionalClose = false
     private var closed = false
     private val heartbeat = GatewayHeartbeat(
@@ -74,19 +71,17 @@ open class GatewayWebSocket(
     private val presenceState = GatewayPresence(
         tag = tag,
         sessionEstablished = { sessionEstablished },
-        closedOrAbandoned = { closed || _reconnectAbandoned.value },
+        closedOrAbandoned = { closed || reconnectAbandoned.value },
         send = { send(op = OpCode.PRESENCE_UPDATE, d = it) },
     )
 
-    private val _reconnectAbandoned = MutableStateFlow(false)
-
     /** True once the gateway gave up retrying (see [MAX_RECONNECT_ATTEMPTS]). */
-    val reconnectAbandoned: StateFlow<Boolean> = _reconnectAbandoned
+    val reconnectAbandoned: StateFlow<Boolean> = reconnectScheduler.abandoned
 
     private val _terminalCloseCode = MutableStateFlow<Int?>(null)
 
     /**
-     * Terminal close code that ended the session (currently only 4004 — invalid token), or
+     * Terminal close code that ended the session (currently only 4004 - invalid token), or
      * null when none is pending. Cleared by a manual [connect] so a fresh attempt starts
      * from a clean slate (item 9: the app surfaces this as a durable error banner).
      */
@@ -103,15 +98,8 @@ open class GatewayWebSocket(
      */
     private val sessionGeneration = AtomicInteger(0)
 
-    /**
-     * Consecutive failed automatic reconnections. Atomic: [connect] is called from the
-     * app's threads while the reconnection loop runs on [DiscordRpc.backgroundDispatcher],
-     * so the check-then-increment in [beginReconnectionAttempt] must not race.
-     */
-    private val reconnectAttemptsCounter = AtomicInteger(0)
-
     /** Consecutive failed automatic reconnections; exposed for tests. */
-    internal val reconnectAttempts: Int get() = reconnectAttemptsCounter.get()
+    internal val reconnectAttempts: Int get() = reconnectScheduler.attempts
 
     /** Refusal read by the connection attempt when Ktor cannot expose the raw response. */
     @Volatile
@@ -131,15 +119,14 @@ open class GatewayWebSocket(
      * disconnect). Resets the reconnection budget so a fresh attempt cycle starts.
      */
     fun connect() {
-        reconnectAttemptsCounter.set(0)
-        _reconnectAbandoned.update { false }
+        reconnectScheduler.resetBudget()
         _terminalCloseCode.update { null }
         connectInternal()
     }
 
     private fun connectInternal() {
         if (closed) {
-            Timber.tag(tag).w("connect() called after close() — client already released, ignoring")
+            Timber.tag(tag).w("connect() called after close() - client already released, ignoring")
             return
         }
         if (connected) {
@@ -147,7 +134,7 @@ open class GatewayWebSocket(
             return
         }
         if (!isActive) {
-            Timber.tag(tag).w("connect() called but scope is not active — was close() called?")
+            Timber.tag(tag).w("connect() called but scope is not active - was close() called?")
             return
         }
         Timber.tag(tag).i("Connecting to Gateway...")
@@ -155,7 +142,7 @@ open class GatewayWebSocket(
         // Claim this attempt's generation (upstream parity: a fresh activeWebSocketId per
         // connection) before anything else, so a session opened after close() or after a
         //
-        // competing connection is born stale — and a superseded attempt can detect it.
+        // competing connection is born stale - and a superseded attempt can detect it.
         val generation = sessionGeneration.incrementAndGet()
         // A superseded live session's heartbeat/watchdog must not keep firing against the
         // replacement socket before its own HELLO: its handleDisconnect returns early on
@@ -163,21 +150,16 @@ open class GatewayWebSocket(
         // the stale-generation guard and would never cancel them (they are siblings of the
         // scope, not children of the superseded attempt).
         heartbeat.cancel()
-        reconnectionJob?.cancel()
-        reconnectionJob = launch {
+        reconnectScheduler.startAttempt {
             try {
                 establishConnection(generation)
             } catch (e: Exception) {
-                // A superseded attempt (cancelled by a newer connect()/close() while
-                // parked or in flight) must NOT schedule a reconnection: its backoff job
-                //
-                // would cancel the live session's job and cascade into false abandonments
-                // (upstream parity: only the active generation reconnects).
+                // A superseded attempt must not cancel the job for the live generation.
                 if (generation == sessionGeneration.get()) {
                     Timber.tag(tag).e(e, "establishConnection() threw unhandled exception")
                     scheduleReconnection()
                 } else {
-                    Timber.tag(tag).w("Superseded attempt (generation=$generation, active=${sessionGeneration.get()}) — not scheduling a reconnection")
+                    Timber.tag(tag).w("Superseded attempt (generation=$generation, active=${sessionGeneration.get()}) - not scheduling a reconnection")
                 }
             }
         }
@@ -210,16 +192,14 @@ open class GatewayWebSocket(
         // Upstream parity (DiscordGateway.onOpen L172): only a session whose generation is
         // still the active one becomes THE session; a superseded one is closed and ignored.
         if (generation != sessionGeneration.get()) {
-            Timber.tag(tag).w("Session opened but already superseded (generation=$generation, active=${sessionGeneration.get()}) — dropping it")
+            Timber.tag(tag).w("Session opened but already superseded (generation=$generation, active=${sessionGeneration.get()}) - dropping it")
             runCatching { ws.close(CloseReason(1000, "Superseded")) }
             return
         }
 
         session = ws
         connected = true
-        currentReconnectDelay = INITIAL_RECONNECT_DELAY
-        reconnectAttemptsCounter.set(0)
-        _reconnectAbandoned.update { false }
+        reconnectScheduler.onConnected()
         Timber.tag(tag).i("WebSocket connected to $url")
 
         collectGatewayIncomingFrames(ws.incoming, json, generation, sessionGeneration::get, tag, ::handlePayload)
@@ -232,7 +212,7 @@ open class GatewayWebSocket(
 
     private suspend fun handlePayload(payload: Payload) {
         // Sequence guard (upstream parity: handleFrame L241-244): only a non-zero sequence
-        // advances the counter — an `s: 0` payload must never reset it, or RESUME would
+        // advances the counter - an `s: 0` payload must never reset it, or RESUME would
         //
         // replay with seq 0 and the heartbeat would send `d: null` mid-session.
         val s = payload.s
@@ -250,7 +230,7 @@ open class GatewayWebSocket(
                 sendHeartbeat()
             }
             OpCode.RECONNECT -> {
-                Timber.tag(tag).w("<- RECONNECT — server requested reconnect")
+                Timber.tag(tag).w("<- RECONNECT - server requested reconnect")
                 handleReconnect()
             }
             OpCode.INVALID_SESSION -> {
@@ -259,7 +239,7 @@ open class GatewayWebSocket(
                 handleInvalidSession(payload)
             }
             OpCode.HELLO -> {
-                Timber.tag(tag).d("<- HELLO — starting handshake")
+                Timber.tag(tag).d("<- HELLO - starting handshake")
                 handleHello(payload)
             }
             OpCode.HEARTBEAT_ACK -> {
@@ -300,7 +280,7 @@ open class GatewayWebSocket(
             "READY" -> {
                 val ready = json.decodeFromJsonElement<Ready>(payload.d!!)
                 sessionId = ready.sessionId
-                // Upstream parity: the resume URL is used as-is (no query rewrite) — the
+                // Upstream parity: the resume URL is used as-is (no query rewrite), the
                 // gateway's v=10 URL already carries the encoding params.
                 resumeUrl = ready.resumeGatewayUrl
                 sessionEstablished = true
@@ -309,7 +289,7 @@ open class GatewayWebSocket(
             }
             "RESUMED" -> {
                 sessionEstablished = true
-                Timber.tag(tag).i("RESUMED — session re-established")
+                Timber.tag(tag).i("RESUMED - session re-established")
                 presenceState.resend()
             }
             else -> {
@@ -328,15 +308,15 @@ open class GatewayWebSocket(
         if (!canResume) {
             // Reset before the close so the reconnection on the fresh socket identifies
             // instead of resuming a dead session (upstream parity: L284-289).
-            Timber.tag(tag).i("INVALID_SESSION: cannot resume — resetting session state")
+            Timber.tag(tag).i("INVALID_SESSION: cannot resume - resetting session state")
             sessionId = null
             sequence = 0
             resumeUrl = null
             sessionEstablished = false
         } else {
-            Timber.tag(tag).i("INVALID_SESSION: resumable — state kept for the resume on the fresh socket")
+            Timber.tag(tag).i("INVALID_SESSION: resumable - state kept for the resume on the fresh socket")
         }
-        // Always close with 4000 (upstream parity: L291, in both cases) — no resume/identify
+        // Always close with 4000 (upstream parity: L291, in both cases), no resume/identify
         // in situ on an invalidated socket. The reconnect flows through the existing 4000
         //
         // path on a NEW socket: resume if session+seq>0, identify otherwise.
@@ -365,13 +345,13 @@ open class GatewayWebSocket(
         when (GatewayReconnectPolicy.remoteCloseAction(code)) {
             RemoteCloseAction.CLEAN -> {
                 // A manual connect() or the next setActivity can re-establish the connection.
-                Timber.tag(tag).i("Clean remote close (1000) — resetting session, no reconnect")
+                Timber.tag(tag).i("Clean remote close (1000), resetting session, no reconnect")
                 sessionId = null
                 sequence = 0
                 resumeUrl = null
             }
             RemoteCloseAction.INVALID_TOKEN -> {
-                Timber.tag(tag).e("Token invalid (4004) — will not reconnect")
+                Timber.tag(tag).e("Token invalid (4004), will not reconnect")
                 // A later connect() must not try to resume a session associated with a dead token.
                 _terminalCloseCode.update { 4004 }
                 sessionId = null
@@ -379,7 +359,7 @@ open class GatewayWebSocket(
                 resumeUrl = null
             }
             RemoteCloseAction.FATAL -> {
-                Timber.tag(tag).e("Close code $code — fatal, will not reconnect")
+                Timber.tag(tag).e("Close code $code - fatal, will not reconnect")
             }
             RemoteCloseAction.RESET_AND_RETRY -> {
                 Timber.tag(tag).i("Session invalidated ($code), clearing state and reconnecting")
@@ -389,15 +369,11 @@ open class GatewayWebSocket(
                 scheduleReconnection()
             }
             RemoteCloseAction.RETRY_IMMEDIATELY -> {
-                Timber.tag(tag).d("Close code 4000 — immediate reconnect")
-                if (beginReconnectionAttempt()) {
-                    delay(GatewayReconnectPolicy.IMMEDIATE_RECONNECT_DELAY)
-                    // Automatic reconnect: must NOT reset the budget (see connect()).
-                    connectInternal()
-                }
+                Timber.tag(tag).d("Close code 4000 - immediate reconnect")
+                reconnectScheduler.retryAfterRemoteReconnect()
             }
             RemoteCloseAction.RETRY_WITH_BACKOFF -> {
-                Timber.tag(tag).d("Close code $code — scheduling reconnection")
+                Timber.tag(tag).d("Close code $code - scheduling reconnection")
                 scheduleReconnection()
             }
         }
@@ -420,41 +396,9 @@ open class GatewayWebSocket(
         send(op = OpCode.HEARTBEAT, d = seq)
     }
 
-    /**
-     * Counts one automatic reconnection attempt against [MAX_RECONNECT_ATTEMPTS].
-     * Returns false — and marks the gateway abandoned — once the budget is spent,
-     * so a flapping network can never produce an unbounded reconnect loop.
-     */
-    private fun beginReconnectionAttempt(): Boolean {
-        if (reconnectAttemptsCounter.get() >= MAX_RECONNECT_ATTEMPTS) {
-            if (!_reconnectAbandoned.value) {
-                Timber.tag(tag).e("Reconnection abandoned after $reconnectAttempts attempts — RPC stays offline until a manual connect()")
-                _reconnectAbandoned.update { true }
-            }
-            return false
-        }
-        reconnectAttemptsCounter.incrementAndGet()
-        return true
-    }
-
     private fun scheduleReconnection(rateLimited: Boolean = false, retryAfterSeconds: Long? = null) {
-        if (intentionalClose) {
-            Timber.tag(tag).d("scheduleReconnection: intentionalClose=true, skipping")
-            return
-        }
-        if (!beginReconnectionAttempt()) return
-        val delay = reconnectDelayFor(rateLimited, retryAfterSeconds, currentReconnectDelay)
-        Timber.tag(tag).d("scheduleReconnection: delay=${delay.inWholeSeconds}s attempt=$reconnectAttempts rateLimited=$rateLimited")
-        reconnectionJob?.cancel()
-        reconnectionJob = launch {
-            delay(delay)
-            currentReconnectDelay = (currentReconnectDelay * 2).coerceAtMost(MAX_RECONNECT_DELAY)
-            Timber.tag(tag).d("Reconnection delay elapsed, calling connect()")
-            // Automatic reconnect: must NOT reset the budget (see connect()).
-            connectInternal()
-        }
+        reconnectScheduler.schedule(intentionalClose, rateLimited, retryAfterSeconds)
     }
-
     internal fun reconnectDelayFor(rateLimited: Boolean, retryAfterSeconds: Long?, currentDelay: Duration): Duration =
         GatewayReconnectPolicy.reconnectDelayFor(rateLimited, retryAfterSeconds, currentDelay)
 
@@ -481,17 +425,17 @@ open class GatewayWebSocket(
     }
 
     fun close() {
-        Timber.tag(tag).i("close() called — stopping connection")
+        Timber.tag(tag).i("close() called - stopping connection")
         intentionalClose = true
         // Terminal: the client is released below, so a later connect()/setActivity() on
         // this instance must not start attempts against a dead client (they would burn
         //
-        // the reconnection budget and flip reconnectAbandoned — a false toast).
+        // the reconnection budget and flip reconnectAbandoned - a false toast).
         closed = true
         // Invalidate the active generation: the dying session's close event must be
         // ignored by handleDisconnect instead of resetting state or scheduling anything.
         sessionGeneration.incrementAndGet()
-        reconnectionJob?.cancel()
+        reconnectScheduler.cancel()
         heartbeat.cancel()
         launch {
             try {
@@ -524,8 +468,6 @@ open class GatewayWebSocket(
             Timber.tag("DiscordGateway").e(e, "GatewayWebSocket scope coroutine failed")
         }
 
-        private val INITIAL_RECONNECT_DELAY = 1.seconds
-        private val MAX_RECONNECT_DELAY = 60.seconds
 
         /** Automatic reconnections allowed before the gateway gives up (upstream parity). */
         internal const val MAX_RECONNECT_ATTEMPTS = 7
