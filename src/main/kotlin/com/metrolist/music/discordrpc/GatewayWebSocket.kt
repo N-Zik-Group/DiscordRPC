@@ -25,7 +25,6 @@ import timber.log.Timber
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 // open: the module's unit tests subclass it with a recording/fake gateway (see
 // DiscordRpcConnectionStaleGuardTest) without pulling in a mocking framework.
