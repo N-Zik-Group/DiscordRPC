@@ -1,10 +1,8 @@
 package com.metrolist.music.discordrpc
 
-import com.metrolist.music.discordrpc.entities.HeartbeatResponse
-import com.metrolist.music.discordrpc.entities.OpCode
-import com.metrolist.music.discordrpc.entities.Payload
-import com.metrolist.music.discordrpc.entities.Presence
-import com.metrolist.music.discordrpc.entities.Ready
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocketSession
@@ -22,9 +20,22 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import timber.log.Timber
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Duration
+import com.metrolist.music.discordrpc.entities.HeartbeatResponse
+import com.metrolist.music.discordrpc.entities.OpCode
+import com.metrolist.music.discordrpc.entities.Payload
+import com.metrolist.music.discordrpc.entities.Presence
+import com.metrolist.music.discordrpc.entities.Ready
+import com.metrolist.music.discordrpc.gateway.GatewayHeartbeat
+import com.metrolist.music.discordrpc.gateway.GatewayHttpClient
+import com.metrolist.music.discordrpc.gateway.GatewayPresence
+import com.metrolist.music.discordrpc.gateway.frames.collectGatewayIncomingFrames
+import com.metrolist.music.discordrpc.gateway.frames.encodeGatewayFrame
+import com.metrolist.music.discordrpc.gateway.heartbeatPayload
+import com.metrolist.music.discordrpc.gateway.identifyPayload
+import com.metrolist.music.discordrpc.gateway.reconnect.GatewayReconnectPolicy
+import com.metrolist.music.discordrpc.gateway.reconnect.GatewayReconnectScheduler
+import com.metrolist.music.discordrpc.gateway.reconnect.RemoteCloseAction
+import com.metrolist.music.discordrpc.gateway.resumePayload
 
 // open: the module's unit tests subclass it with a recording/fake gateway (see
 // DiscordRpcConnectionStaleGuardTest) without pulling in a mocking framework.

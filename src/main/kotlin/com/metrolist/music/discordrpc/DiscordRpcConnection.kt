@@ -1,11 +1,6 @@
 package com.metrolist.music.discordrpc
 
-import com.metrolist.music.discordrpc.entities.Activity
-import com.metrolist.music.discordrpc.entities.Assets
-import com.metrolist.music.discordrpc.entities.Button
-import com.metrolist.music.discordrpc.entities.Metadata
-import com.metrolist.music.discordrpc.entities.Timestamps
-import com.metrolist.music.discordrpc.entities.Presence
+import java.util.concurrent.atomic.AtomicLong
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -20,7 +15,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import timber.log.Timber
-import java.util.concurrent.atomic.AtomicLong
+import com.metrolist.music.discordrpc.artwork.ArtworkCache
+import com.metrolist.music.discordrpc.entities.Activity
+import com.metrolist.music.discordrpc.entities.Assets
+import com.metrolist.music.discordrpc.entities.Button
+import com.metrolist.music.discordrpc.entities.Metadata
+import com.metrolist.music.discordrpc.entities.Presence
+import com.metrolist.music.discordrpc.entities.Timestamps
 
 enum class ActivityType(val value: Int) {
     PLAYING(0),
