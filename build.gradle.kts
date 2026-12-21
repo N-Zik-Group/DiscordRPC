@@ -5,7 +5,7 @@ plugins {
 }
 
 configure<com.android.build.api.dsl.LibraryExtension> {
-    namespace = "com.metrolist.music.discordrpc"
+    namespace = "app.n_zik.android.discordrpc"
     compileSdk = 37
 
     defaultConfig {

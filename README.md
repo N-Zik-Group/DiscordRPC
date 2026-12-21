@@ -50,6 +50,8 @@ Join the N-Zik Discord:
 
 # 📜 Integration
 
+Update existing imports to use the `app.n_zik.android.discordrpc` namespace. Keep `DiscordRpc` at the root. Import connection types from `connection`, the WebSocket from `gateway`, asset helpers from `artwork`, and account and client types from `account` and `client`. Entities are grouped under `entities.activity`, `entities.protocol` and `entities.session`.
+
 N-Zik includes this library as `:discordrpc`. When adding it to a different Android app, register the checkout in the host's `settings.gradle.kts`. Adjust the directory if your checkout lives elsewhere.
 
 ```kotlin
@@ -79,7 +81,7 @@ Run the first command from the standalone library checkout or the second from th
 ./gradlew :discordrpc:testDebugUnitTest
 ```
 
-[GatewayWebSocketMaxAttemptsTest.kt](src/test/kotlin/com/metrolist/music/discordrpc/GatewayWebSocketMaxAttemptsTest.kt) checks that automatic retries stop at the configured limit. Run the tests with their synthetic inputs. No personal Discord token is needed.
+[GatewayWebSocketMaxAttemptsTest.kt](src/test/kotlin/app/n_zik/android/discordrpc/gateway/reconnect/GatewayWebSocketMaxAttemptsTest.kt) checks that automatic retries stop at the configured limit. Run the tests with their synthetic inputs. No personal Discord token is needed.
 
 # 🤝 Contributing
 

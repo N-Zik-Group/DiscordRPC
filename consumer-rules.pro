@@ -6,16 +6,16 @@
 # Internal classes (ArtworkCache, RefusalHolder, the test seams) are not kept.
 
 ## Public API surface
--keep class com.metrolist.music.discordrpc.DiscordRpc { *; }
--keep class com.metrolist.music.discordrpc.DiscordRpcConnection { *; }
--keep class com.metrolist.music.discordrpc.GatewayWebSocket { *; }
--keep class com.metrolist.music.discordrpc.ActivityType { *; }
--keep class com.metrolist.music.discordrpc.SuperProperties { *; }
--keep class com.metrolist.music.discordrpc.UserInfo { *; }
--keep class com.metrolist.music.discordrpc.entities.** { *; }
+-keep class app.n_zik.android.discordrpc.DiscordRpc { *; }
+-keep class app.n_zik.android.discordrpc.connection.DiscordRpcConnection { *; }
+-keep class app.n_zik.android.discordrpc.gateway.GatewayWebSocket { *; }
+-keep class app.n_zik.android.discordrpc.connection.ActivityType { *; }
+-keep class app.n_zik.android.discordrpc.client.SuperProperties { *; }
+-keep class app.n_zik.android.discordrpc.account.UserInfo { *; }
+-keep class app.n_zik.android.discordrpc.entities.** { *; }
 
 ## Top-level public entry point (ExternalAssets.kt -> fetchExternalAsset)
--keep class com.metrolist.music.discordrpc.ExternalAssetsKt {
+-keep class app.n_zik.android.discordrpc.artwork.ExternalAssetsKt {
     public static *;
 }
 

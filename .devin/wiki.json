@@ -3,10 +3,11 @@
     "DiscordRPC-Android is a standalone Discord Rich Presence (RPC) client for Android, written in Kotlin and Ktor.",
     "Used as a Gradle module (':discordrpc') in the N-Zik app (N-Zik-Group/N-Zik, see settings.gradle.kts).",
     "Fork of the Discord RPC implementation originally created by MetroList.",
-    "Code lives in src/main/kotlin/com/metrolist/music/discordrpc/ (package kept from the upstream fork); gateway payloads are modeled in the 'entities/' subpackage.",
+    "Under app.n_zik.android.discordrpc, DiscordRpc.kt is the entry point. Follow account, client, connection, artwork, gateway and entities. Use the current package names in examples.",
     "Key areas: gateway WebSocket connection (handshake, opcodes, heartbeat with jitter, session resume), two-phase connection setup, reconnect policy, Rich Presence (Activity) updates, artwork upload with cache + in-flight dedup.",
-    "Tests live under src/test/kotlin/com/metrolist/music/discordrpc/ and cover connection lifecycle, reconnection, heartbeats, scope handling and artwork upload.",
-    "Tone: technical library documentation for Android/Kotlin contributors."
+    "Tests live under src/test/kotlin/app/n_zik/android/discordrpc/ and cover connection lifecycle, reconnection, heartbeats, scope handling and artwork upload.",
+    "Tone: technical library documentation for Android/Kotlin contributors.",
+    "Anchor each technical page in the current entry points. Trace one normal path and one failure or fallback where applicable. Cite exact source and test files. Mark disabled features clearly and avoid claiming that a test or device check has run."
   ],
   "pages": [
     {
@@ -21,7 +22,7 @@
       "title": "Architecture",
       "page_notes": [
         {
-          "content": "Overview of the package layout under com.metrolist.music.discordrpc and the 'entities/' payload models."
+          "content": "Overview of the package layout under app.n_zik.android.discordrpc and the 'entities/' payload models."
         }
       ]
     },
@@ -31,6 +32,9 @@
       "page_notes": [
         {
           "content": "DiscordRpcConnection: two-phase connection setup, stale-session guard, and the public entry points (DiscordRpc.kt)."
+        },
+        {
+          "content": "Use DiscordRpcConnectionTwoPhaseTest.kt and DiscordRpcConnectionStaleGuardTest.kt to contrast a successful start with a stale callback."
         }
       ]
     },
@@ -53,11 +57,29 @@
       ]
     },
     {
+      "title": "Reconnect policy",
+      "parent": "Gateway WebSocket",
+      "page_notes": [
+        {
+          "content": "Use GatewayReconnectPolicy.kt and GatewayReconnectScheduler.kt to explain retry limits, stale callbacks and terminal closes. Point to the reconnect tests."
+        }
+      ]
+    },
+    {
       "title": "Coroutine Scopes & Dispatchers",
       "parent": "Architecture",
       "page_notes": [
         {
           "content": "Scope handling and background dispatcher usage (DiscordRpcHttpScopeHandler, background dispatcher behavior)."
+        }
+      ]
+    },
+    {
+      "title": "Payloads and serialization",
+      "parent": "Architecture",
+      "page_notes": [
+        {
+          "content": "Map entities/activity, entities/protocol and entities/session to presence, opcodes and session state. Trace OpCodeSerializer.kt and describe handling of unexpected frames."
         }
       ]
     },
@@ -75,6 +97,9 @@
       "page_notes": [
         {
           "content": "ArtworkCache.kt and ExternalAssets.kt: upload pipeline, in-flight dedup, cache caps, and the no-cache-on-failure rule."
+        },
+        {
+          "content": "Follow ArtworkCacheInFlightTest.kt and ArtworkCacheCapTest.kt to explain concurrency and eviction."
         }
       ]
     },
@@ -90,7 +115,7 @@
       "title": "Integration",
       "page_notes": [
         {
-          "content": "Using the library as a Gradle submodule in Android projects (':discordrpc')."
+          "content": "Explain :discordrpc, the app.n_zik.android.discordrpc namespace and consumer-rules.pro. Show the moved connection, gateway and artwork imports. Keep examples free of tokens and personal data."
         }
       ]
     }
