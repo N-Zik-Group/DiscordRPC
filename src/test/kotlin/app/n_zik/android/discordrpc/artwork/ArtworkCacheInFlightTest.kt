@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -47,6 +48,27 @@ class ArtworkCacheInFlightTest {
         assertEquals("mp:shared", joiner.await(), "the joiner must get the SAME result as the owner")
         assertEquals(1, fetches, "a concurrent call must join the in-flight fetch, not re-fetch")
         assertEquals(1, ArtworkCache.size, "the shared result must be cached exactly once")
+    }
+
+    @Test
+    fun `a cleared account cannot return or overwrite artwork fetched by its successor`() = runTest {
+        ArtworkCache.clear()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val gate = CompletableDeferred<String>()
+        val previous = async(dispatcher) {
+            ArtworkCache.getOrFetch("cover") { gate.await() }
+        }
+        val waiting = async(dispatcher) {
+            ArtworkCache.getOrFetch("cover") { error("Expected the existing owner") }
+        }
+        ArtworkCache.clear()
+        assertTrue(waiting.isCancelled)
+        assertEquals("new", ArtworkCache.getOrFetch("cover") { "new" })
+        gate.complete("old")
+        previous.join()
+        assertTrue(previous.isCancelled)
+        assertEquals("new", ArtworkCache.getOrFetch("cover") { error("Expected a cached asset") })
+        ArtworkCache.clear()
     }
 
     @Test

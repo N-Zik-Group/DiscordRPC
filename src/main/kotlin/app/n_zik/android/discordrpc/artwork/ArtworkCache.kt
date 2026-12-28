@@ -2,7 +2,8 @@ package app.n_zik.android.discordrpc.artwork
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal object ArtworkCache {
 
@@ -13,7 +14,8 @@ internal object ArtworkCache {
      */
     private const val MAX_ENTRIES = 128
 
-    private val cache = ConcurrentHashMap<String, String>()
+    private val lock = Any()
+    private val cache = mutableMapOf<String, String>()
 
     /**
      * In-flight fetch per key: concurrent [getOrFetch] calls for the same image share ONE
@@ -22,10 +24,10 @@ internal object ArtworkCache {
      * settings re-sync can both resolve the same URL at once). The owner publishes the
      * outcome to the joiners and releases the slot on completion, cancellation or failure.
      */
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    private val inFlight = mutableMapOf<String, CompletableDeferred<String?>>()
 
     /** Number of cached entries (test support — the cap is otherwise unobservable). */
-    internal val size: Int get() = cache.size
+    internal val size: Int get() = synchronized(lock) { cache.size }
 
     /**
      * Returns the cached resolution for [key], or runs [fetch] once and caches a non-null
@@ -34,50 +36,37 @@ internal object ArtworkCache {
      * of duplicating it.
      */
     suspend fun getOrFetch(key: String, fetch: suspend () -> String?): String? {
-        val cached = cache[key]
-        if (cached != null) return cached
-
+        currentCoroutineContext().ensureActive()
         val deferred = CompletableDeferred<String?>()
-        val alreadyRunning = inFlight.putIfAbsent(key, deferred)
+        val pending = synchronized(lock) {
+            cache[key]?.let { return it }
+            inFlight.putIfAbsent(key, deferred)
+        }
+        if (pending != null) return pending.await()
 
-        return if (alreadyRunning == null) {
-            // Owner of this key's fetch: run it, cache a success, publish to the joiners,
-            // then release the slot.
-            try {
-                val result = fetch()
+        try {
+            val result = fetch()
+            currentCoroutineContext().ensureActive()
+            synchronized(lock) {
+                if (inFlight[key] !== deferred) throw CancellationException("Artwork cache cleared")
                 if (result != null) {
                     cache[key] = result
                     trimCache()
                 }
-                deferred.complete(result)
-                result
-            } catch (e: CancellationException) {
-                // The owning job went away (supersede / clear / close): the joiners must
-                // not hang on a fetch that will never publish, and the next caller starts
-                //
-                // a FRESH fetch (nothing is cached on cancellation).
-                deferred.cancel(e)
-                throw e
-            } finally {
-                inFlight.remove(key, deferred)
             }
-        } else {
-            // A fetch for this key is already in flight: join it instead of uploading the
-            // same image again (duplicate uploads trigger Discord 429s).
-            alreadyRunning.await()
+            deferred.complete(result)
+            return result
+        } catch (error: Throwable) {
+            // Propagate the same failure to every waiter, including cancellation.
+            deferred.completeExceptionally(error)
+            throw error
+        } finally {
+            synchronized(lock) { inFlight.remove(key, deferred) }
         }
     }
 
-    /**
-     * Upstream parity (DiscordExternalAssets.trimCache L82-87): evict insertions above
-     * the cap. Note: ConcurrentHashMap.keys has no order guarantee — the upstream does
-     * the same; the requirement is the cap itself, not which entries survive.
-     */
     private fun trimCache() {
-        if (cache.size > MAX_ENTRIES) {
-            val toRemove = cache.size - MAX_ENTRIES
-            cache.keys.take(toRemove).forEach { cache.remove(it) }
-        }
+        if (cache.size > MAX_ENTRIES) cache.remove(cache.keys.first())
     }
 
     /**
@@ -86,6 +75,10 @@ internal object ArtworkCache {
      * (upstream never calls clearCache() in production).
      */
     fun clear() {
-        cache.clear()
+        val pending = synchronized(lock) {
+            cache.clear()
+            inFlight.values.toList().also { inFlight.clear() }
+        }
+        pending.forEach { it.cancel() }
     }
 }

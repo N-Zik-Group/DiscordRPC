@@ -2,28 +2,20 @@ package app.n_zik.android.discordrpc.connection
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
-import app.n_zik.android.discordrpc.artwork.connectionWith
+import app.n_zik.android.discordrpc.DiscordRpc
+import app.n_zik.android.discordrpc.artwork.ArtworkCache
 import app.n_zik.android.discordrpc.entities.activity.Presence
 
-/**
- * A setActivity call suspends while resolving images (and the gateway may wait up to 30s
- * for the session). During that window a newer setActivity or clearActivity may arrive
- * (song skip, browsing clear): the superseded write must be dropped so a stale activity
- * never lands after the newer one. The guard is the activityId counter, checked at the
- * connection layer and re-checked by the gateway right before the write.
- */
+/** Verifies that newer presence and clear operations win across gateway suspension. */
 class DiscordRpcConnectionStaleGuardTest {
 
-    /**
-     * Stand-in gateway: session always "established" so setActivity never triggers a real
-     * connect, and updatePresence parks on [gate] to simulate the in-flight window
-     * (image resolution / session wait). It mirrors the production staleCheck behavior.
-     */
+    // Suspend one gateway write while a newer request can proceed.
     private class RecordingGateway : GatewayWebSocket("t", "Android", "b", "d") {
         val presences = mutableListOf<Presence>()
         var clearCount = 0
@@ -81,7 +73,6 @@ class DiscordRpcConnectionStaleGuardTest {
         launch {
             connection.setActivity(name = "Song B")
         }
-        // B is throttled by the 500ms min update interval — advance virtual time.
         testScheduler.advanceTimeBy(500)
         testScheduler.runCurrent() // B reaches the gate after bumping the activity id
 
@@ -103,5 +94,100 @@ class DiscordRpcConnectionStaleGuardTest {
         assertEquals(1, fake.presences.size)
         assertEquals("Song C", fake.presences.first().activities.first().name)
         connection.closeDirect()
+    }
+
+    @Test
+    fun `clearing or replacing a repeated image cancels both the owner and the waiting refresh`() = runTest {
+        val previous = DiscordRpc.backgroundDispatcher
+        DiscordRpc.backgroundDispatcher = UnconfinedTestDispatcher(testScheduler)
+        try {
+            for (end in listOf("clear", "replace", "account")) {
+                ArtworkCache.clear()
+                val fake = RecordingGateway()
+                val gate = CompletableDeferred<String>()
+                val requests = mutableListOf<String>()
+                val large = "https://example.invalid/large"
+                val small = "https://example.invalid/small"
+                var finished = false
+                val connection = DiscordRpcConnection(
+                    "t",
+                    gatewayFactory = { _, _, _, _ -> fake },
+                    externalAssetFetcher = { url ->
+                        requests.add(url)
+                        try {
+                            gate.await()
+                        } finally {
+                            finished = true
+                        }
+                    },
+                )
+                try {
+                    repeat(2) { connection.setActivity(name = "Song", largeImage = large, smallImage = small) }
+                    testScheduler.runCurrent()
+                    assertEquals(listOf(large), requests, end)
+                    assertTrue(!finished, end)
+                    when (end) {
+                        "clear" -> connection.clearActivity()
+                        "replace" -> connection.setActivity(name = "Next", largeImage = "next")
+                        "account" -> connection.clearArtworkCache()
+                    }
+                    testScheduler.runCurrent()
+                    assertTrue(finished, "The original upload must be cancelled on $end")
+                    gate.complete("mp:obsolete")
+                    testScheduler.runCurrent()
+                    assertEquals(listOf(large), requests, end)
+                    assertEquals(0, ArtworkCache.size, end)
+                    assertTrue(fake.presences.none { it.activities.single().assets?.largeImage == "mp:obsolete" })
+                    if (end == "replace") assertEquals("mp:next", fake.presences.last().activities.single().assets?.largeImage)
+                } finally {
+                    connection.closeDirect()
+                    ArtworkCache.clear()
+                }
+            }
+        } finally {
+            DiscordRpc.backgroundDispatcher = previous
+        }
+    }
+
+    @Test
+    fun `resuming a stale first send does not cancel the new upload or overwrite its pairing`() = runTest {
+        val previous = DiscordRpc.backgroundDispatcher
+        DiscordRpc.backgroundDispatcher = UnconfinedTestDispatcher(testScheduler)
+        ArtworkCache.clear()
+        val fake = RecordingGateway()
+        val firstSend = CompletableDeferred<Unit>()
+        val upload = CompletableDeferred<String>()
+        val requests = mutableListOf<String>()
+        val connection = DiscordRpcConnection(
+            "t",
+            gatewayFactory = { _, _, _, _ -> fake },
+            externalAssetFetcher = { url ->
+                requests.add(url)
+                upload.await()
+            },
+        )
+        try {
+            fake.gate = firstSend
+            launch { connection.setActivity(name = "Old", largeImage = "https://example.invalid/old") }
+            testScheduler.runCurrent()
+            fake.gate = null
+            val latest = "https://example.invalid/latest"
+            connection.setActivity(name = "Latest", largeImage = latest)
+            testScheduler.runCurrent()
+            firstSend.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(listOf(latest), requests)
+            upload.complete("mp:new")
+            testScheduler.runCurrent()
+            connection.setActivity(name = "Refresh", largeImage = latest)
+            testScheduler.runCurrent()
+            val activities = fake.presences.map { it.activities.single() }
+            assertEquals(listOf("Latest", "Latest", "Refresh"), activities.map { it.name })
+            assertEquals(listOf(null, "mp:new", "mp:new"), activities.map { it.assets?.largeImage })
+        } finally {
+            connection.closeDirect()
+            ArtworkCache.clear()
+            DiscordRpc.backgroundDispatcher = previous
+        }
     }
 }

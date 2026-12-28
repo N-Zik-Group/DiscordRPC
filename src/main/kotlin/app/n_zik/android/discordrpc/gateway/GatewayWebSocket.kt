@@ -192,7 +192,7 @@ open class GatewayWebSocket(
             consumeCapturedUpgradeRefusal()
             val refusal = lastUpgradeRefusal
             lastUpgradeRefusal = null
-            Timber.tag(tag).e(e, "WebSocket connection to $url failed" + (if (refusal != null) " (HTTP ${refusal.status})" else ""))
+            Timber.tag(tag).e(e, "WebSocket connection to $url failed" + if (refusal != null) " (HTTP ${refusal.status})" else "")
             connected = false
             if (refusal?.status == 429) {
                 scheduleReconnection(rateLimited = true, retryAfterSeconds = refusal.retryAfterSeconds)
@@ -265,7 +265,7 @@ open class GatewayWebSocket(
     }
 
     private suspend fun handleHello(payload: Payload) {
-        val hello = json.decodeFromJsonElement<HeartbeatResponse>(payload.d!!)
+        val hello = json.decodeFromJsonElement<HeartbeatResponse>(checkNotNull(payload.d) { "Missing gateway event data" })
         heartbeatInterval = hello.heartbeatInterval
         Timber.tag(tag).i("HELLO: heartbeat_interval=${heartbeatInterval}ms")
 
@@ -276,9 +276,9 @@ open class GatewayWebSocket(
                 sendIdentify()
             },
             sendResume = {
-                Timber.tag(tag).i("Resuming session: sessionId=$sessionId seq=$sequence")
+                Timber.tag(tag).i("Resuming gateway session")
                 // Resume reads the live ID after the heartbeat. A reset invalidates this attempt.
-                sendResume(sessionId!!)
+                sendResume(checkNotNull(sessionId) { "Session reset before resume" })
             },
             onFirstHeartbeat = { jitter ->
                 if (jitter == null) Timber.tag(tag).d("First heartbeat sent immediately (no jitter)")
@@ -290,7 +290,7 @@ open class GatewayWebSocket(
     private suspend fun handleDispatch(payload: Payload) {
         when (payload.t) {
             "READY" -> {
-                val ready = json.decodeFromJsonElement<Ready>(payload.d!!)
+                val ready = json.decodeFromJsonElement<Ready>(checkNotNull(payload.d) { "Missing gateway event data" })
                 sessionId = ready.sessionId
                 // Upstream parity: the resume URL is used as-is (no query rewrite), the
                 // gateway's v=10 URL already carries the encoding params.
@@ -398,7 +398,7 @@ open class GatewayWebSocket(
     }
 
     private suspend fun sendResume(sid: String) {
-        Timber.tag(tag).i("-> RESUME: sessionId=$sid seq=$sequence")
+        Timber.tag(tag).i("Sending gateway resume")
         send(op = OpCode.RESUME, d = resumePayload(token, sid, sequence))
     }
 
@@ -452,7 +452,9 @@ open class GatewayWebSocket(
         launch {
             try {
                 session?.close()
-            } catch (_: Exception) { }
+            } catch (error: Exception) {
+                Timber.tag(tag).d("Gateway close unavailable (%s)", error.javaClass.simpleName)
+            }
             // Release the client only after the session close handshake: its engine (OkHttp
             // dispatcher + connection pool) hosts the socket, and shutting it down first would
             //
