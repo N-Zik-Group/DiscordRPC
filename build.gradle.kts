@@ -1,3 +1,19 @@
+buildscript {
+    if (project == rootProject) {
+        dependencies {
+            constraints {
+                add("classpath", libs.tooling.bcprov)
+                add("classpath", libs.tooling.bcpkix)
+                add("classpath", libs.tooling.bcutil)
+                add("classpath", libs.tooling.guava)
+                add("classpath", libs.tooling.jose4j)
+                add("classpath", libs.tooling.jdom)
+                add("classpath", libs.commons.lang3)
+            }
+        }
+    }
+}
+
 plugins {
     id("com.android.library")
     kotlin("android")
@@ -14,8 +30,6 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 
     buildTypes {
         release {
-            // Item 16: keep the module's public API stable through the host app's
-            // R8/ProGuard minification.
             consumerProguardFiles("consumer-rules.pro")
         }
     }
@@ -39,9 +53,9 @@ dependencies {
     implementation(libs.ktor.encoding)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.timber)
-    
+
     // Fallback for org.json (if android.jar doesn't provide it during tests)
-    compileOnly("org.json:json:20260719")
+    compileOnly(libs.android.json)
 
     coreLibraryDesugaring(libs.desugaring.nio)
 
