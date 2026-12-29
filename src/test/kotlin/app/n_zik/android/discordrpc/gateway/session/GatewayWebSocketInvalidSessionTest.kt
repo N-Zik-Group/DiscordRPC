@@ -1,200 +1,35 @@
-// The ScriptedEngine below implements ktor's HttpClientEngine, which is @InternalAPI in Ktor 3
-// (engine implementations are an internal extension point). The opt-in is test-only: production
-//
-// code never implements an engine.
-@file:OptIn(InternalAPI::class)
-
 package app.n_zik.android.discordrpc.gateway.session
 
-import kotlin.coroutines.CoroutineContext
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.HttpClientEngine
-import io.ktor.client.engine.HttpClientEngineCapability
-import io.ktor.client.engine.HttpClientEngineConfig
-import io.ktor.client.plugins.websocket.WebSocketCapability
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.Headers
-import io.ktor.http.HttpProtocolVersion
-import io.ktor.http.HttpStatusCode
-import io.ktor.util.date.GMTDate
-import io.ktor.utils.io.InternalAPI
 import io.ktor.websocket.CloseReason
-import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
-import io.ktor.websocket.WebSocketExtension
-import io.ktor.websocket.WebSocketSession
-import io.ktor.websocket.readText
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import app.n_zik.android.discordrpc.DiscordRpc
-import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
-import app.n_zik.android.discordrpc.gateway.handshake.FakeWebSocketSession
-import app.n_zik.android.discordrpc.gateway.handshake.ScriptedEngine
 
-/**
- * INVALID_SESSION (item 18) and op 7 RECONNECT verification tests:
- * - op 9 with d: false resets session state BEFORE closing, so the reconnection on the
- *   fresh socket IDENTIFIES (not resumes a dead session);
- * - op 9 with d: true keeps the state, so the fresh socket RESUMES with the old session id;
- * - both close the socket with 4000 (no resume/identify in situ on an invalidated socket)
- *   and the reconnect waits the standard 200 ms (the historical delay(1500) is gone);
- * - op 7 RECONNECT keeps its existing behavior: close 4000, resume on the fresh socket.
- */
+import app.n_zik.android.discordrpc.DiscordRpc
+import app.n_zik.android.discordrpc.gateway.handshake.FakeWebSocketSession
+import app.n_zik.android.discordrpc.gateway.handshake.IMMEDIATE_HELLO
+import app.n_zik.android.discordrpc.gateway.handshake.RESUMABLE_READY
+import app.n_zik.android.discordrpc.gateway.handshake.ScriptedEngine
+import app.n_zik.android.discordrpc.gateway.handshake.drain
+import app.n_zik.android.discordrpc.gateway.handshake.framesOfOp
+import app.n_zik.android.discordrpc.gateway.handshake.newGateway
+import app.n_zik.android.discordrpc.gateway.handshake.upgradeResponse
+
+/** Distinguishes resumable reconnects from fresh identification after invalidation. */
 class GatewayWebSocketInvalidSessionTest {
 
     private companion object {
-        // heartbeat_interval=1 keeps the HELLO jitter delay at 0 ((0..<1).random() == 0), so a
-        // single runCurrent() completes the whole handshake; the watchdog threshold floors at
-        //
-        // 10 s and checks real time, so it stays out of every test's window.
-        const val HELLO = """{"op":10,"d":{"heartbeat_interval":1}}"""
-        const val READY =
-            """{"op":0,"t":"READY","s":1,"d":{"v":10,"session_id":"test-session","resume_gateway_url":"wss://resume.example/abc"}}"""
         const val RESUMED = """{"op":0,"t":"RESUMED","s":1}"""
         const val INVALID_SESSION_NO_RESUME = """{"op":9,"d":false}"""
         const val INVALID_SESSION_RESUMABLE = """{"op":9,"d":true}"""
         const val RECONNECT = """{"op":7}"""
     }
-
-    private class FakeWebSocketSession : WebSocketSession, DefaultWebSocketSession {
-        override val coroutineContext: CoroutineContext = Dispatchers.Unconfined
-        override var masking: Boolean = false
-        override var maxFrameSize: Long = 64 * 1024
-        override var pingIntervalMillis: Long = 0L
-        override var timeoutMillis: Long = 0L
-        override val closeReason = CompletableDeferred<CloseReason>()
-        override val incoming: Channel<Frame> = Channel(Channel.UNLIMITED)
-        override val outgoing: Channel<Frame> = Channel(Channel.UNLIMITED)
-        override val extensions: List<WebSocketExtension<out Any>> = emptyList()
-
-        private val writeIncoming: Channel<Frame> = Channel(Channel.UNLIMITED)
-
-        init {
-            launch {
-                for (frame in writeIncoming) {
-                    if (frame is Frame.Close) {
-                        if (!closeReason.isCompleted) closeReason.complete(frame.toCloseReason())
-                        incoming.close()
-                    } else {
-                        incoming.trySend(frame)
-                    }
-                }
-            }
-        }
-
-        // A locally initiated close is answered the way a real session would be: the peer
-        // echoes the close frame, completing closeReason and ending the incoming stream.
-        override suspend fun send(frame: Frame) {
-            outgoing.send(frame)
-            if (frame is Frame.Close) {
-                if (!closeReason.isCompleted) closeReason.complete(frame.toCloseReason())
-                writeIncoming.close()
-                incoming.close()
-            }
-        }
-
-        private fun Frame.Close.toCloseReason(): CloseReason {
-            val data = this.data
-            val code = if (data.size >= 2) {
-                (((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)).toShort()
-            } else {
-                -1
-            }
-            val message = if (data.size > 2) data.copyOfRange(2, data.size).toString(Charsets.UTF_8) else ""
-            return CloseReason(code, message)
-        }
-
-        fun feed(frame: Frame) {
-            writeIncoming.trySend(frame)
-        }
-
-        override suspend fun flush() {
-        }
-
-        override fun terminate() {
-            writeIncoming.close()
-            incoming.close()
-            outgoing.close()
-            if (!closeReason.isCompleted) closeReason.complete(CloseReason(1000, ""))
-        }
-
-        override fun start(extensions: List<WebSocketExtension<*>>) {
-        }
-    }
-
-    private class ScriptedEngine(
-        private val nextResponse: (HttpRequestData) -> HttpResponseData,
-    ) : HttpClientEngine {
-        var upgradeCalls = 0
-        private val job = SupervisorJob()
-        override val coroutineContext: CoroutineContext = Dispatchers.Unconfined + job
-        override val dispatcher: CoroutineDispatcher = Dispatchers.Unconfined
-        override val config: HttpClientEngineConfig = HttpClientEngineConfig()
-        override val supportedCapabilities: Set<HttpClientEngineCapability<*>> = setOf(WebSocketCapability)
-
-        override fun close() {
-            job.cancel()
-        }
-
-        override suspend fun execute(request: HttpRequestData): HttpResponseData {
-            upgradeCalls++
-            return nextResponse(request)
-        }
-    }
-
-    private val responseCallContext: CoroutineContext = Dispatchers.Unconfined + SupervisorJob()
-
-    private fun upgradeResponse(session: FakeWebSocketSession): HttpResponseData = HttpResponseData(
-        statusCode = HttpStatusCode.SwitchingProtocols,
-        requestTime = GMTDate(),
-        headers = Headers.Empty,
-        version = HttpProtocolVersion.HTTP_1_1,
-        body = session,
-        callContext = responseCallContext,
-    )
-
-    private fun TestScope.newGateway(engine: ScriptedEngine): GatewayWebSocket = GatewayWebSocket(
-        token = "t",
-        os = "Android",
-        browser = "b",
-        device = "d",
-        clientFactory = { HttpClient(engine) { install(WebSockets) } },
-    )
-
-    /** Consumes every frame the gateway has enqueued on [session] so far. */
-    private suspend fun drain(session: FakeWebSocketSession): List<String> {
-        val out = mutableListOf<String>()
-        while (true) {
-            val result = session.outgoing.tryReceive()
-            if (!result.isSuccess) return out
-            val frame = result.getOrNull()
-            if (frame is Frame.Text) out.add(frame.readText())
-        }
-    }
-
-    private val json = Json { ignoreUnknownKeys = true }
-
-    private fun framesOfOp(frames: List<String>, op: Int): List<kotlinx.serialization.json.JsonObject> =
-        frames.mapNotNull { text ->
-            runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                ?.takeIf { it["op"]?.jsonPrimitive?.intOrNull == op }
-        }
 
     @Test
     fun `invalid session without resume resets state and re-identifies on the fresh socket`() = runTest {
@@ -216,9 +51,9 @@ class GatewayWebSocketInvalidSessionTest {
             gateway.connect()
             testScheduler.runCurrent()
 
-            session.feed(Frame.Text(HELLO))
+            session.feed(Frame.Text(IMMEDIATE_HELLO))
             testScheduler.runCurrent()
-            session.feed(Frame.Text(READY))
+            session.feed(Frame.Text(RESUMABLE_READY))
             testScheduler.runCurrent()
             assertTrue(gateway.isSessionEstablished())
 
@@ -237,13 +72,13 @@ class GatewayWebSocketInvalidSessionTest {
             assertEquals(2, engine.upgradeCalls, "the reconnect must open a fresh socket after the 200 ms")
 
             // The fresh socket identifies (the reset cleared sessionId), never resumes.
-            freshSession.feed(Frame.Text(HELLO))
+            freshSession.feed(Frame.Text(IMMEDIATE_HELLO))
             testScheduler.runCurrent()
             val frames = drain(freshSession)
             assertTrue(framesOfOp(frames, 2).isNotEmpty(), "a non-resumable invalidation must re-identify on the fresh socket")
             assertTrue(framesOfOp(frames, 6).isEmpty(), "a non-resumable invalidation must not resume the dead session")
 
-            freshSession.feed(Frame.Text(READY))
+            freshSession.feed(Frame.Text(RESUMABLE_READY))
             testScheduler.runCurrent()
             assertTrue(gateway.isSessionEstablished())
 
@@ -275,9 +110,9 @@ class GatewayWebSocketInvalidSessionTest {
             gateway.connect()
             testScheduler.runCurrent()
 
-            session.feed(Frame.Text(HELLO))
+            session.feed(Frame.Text(IMMEDIATE_HELLO))
             testScheduler.runCurrent()
-            session.feed(Frame.Text(READY))
+            session.feed(Frame.Text(RESUMABLE_READY))
             testScheduler.runCurrent()
             assertTrue(gateway.isSessionEstablished())
 
@@ -289,7 +124,7 @@ class GatewayWebSocketInvalidSessionTest {
             assertEquals(2, engine.upgradeCalls, "the reconnect must open a fresh socket after the 200 ms")
 
             // The fresh socket resumes with the old session id and the kept sequence.
-            freshSession.feed(Frame.Text(HELLO))
+            freshSession.feed(Frame.Text(IMMEDIATE_HELLO))
             testScheduler.runCurrent()
             val resume = framesOfOp(drain(freshSession), 6)
             assertEquals(1, resume.size, "a resumable invalidation must resume on the fresh socket")
@@ -330,9 +165,9 @@ class GatewayWebSocketInvalidSessionTest {
             gateway.connect()
             testScheduler.runCurrent()
 
-            session.feed(Frame.Text(HELLO))
+            session.feed(Frame.Text(IMMEDIATE_HELLO))
             testScheduler.runCurrent()
-            session.feed(Frame.Text(READY))
+            session.feed(Frame.Text(RESUMABLE_READY))
             testScheduler.runCurrent()
             assertTrue(gateway.isSessionEstablished())
 
@@ -345,7 +180,7 @@ class GatewayWebSocketInvalidSessionTest {
             assertEquals(2, engine.upgradeCalls, "the op 7 reconnect must open a fresh socket")
 
             // The state was kept, so the fresh socket resumes.
-            freshSession.feed(Frame.Text(HELLO))
+            freshSession.feed(Frame.Text(IMMEDIATE_HELLO))
             testScheduler.runCurrent()
             val resume = framesOfOp(drain(freshSession), 6)
             assertEquals(1, resume.size, "the op 7 reconnect must resume with the kept session state")

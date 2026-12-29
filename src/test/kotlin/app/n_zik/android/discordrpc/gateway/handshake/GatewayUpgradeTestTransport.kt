@@ -1,38 +1,50 @@
-// The ScriptedEngine below implements ktor's HttpClientEngine, which is @InternalAPI in Ktor 3
-// (engine implementations are an internal extension point). The opt-in is test-only: production
-//
-// code never implements an engine.
+// Ktor engine implementations require InternalAPI even in tests.
 @file:OptIn(InternalAPI::class)
 
 package app.n_zik.android.discordrpc.gateway.handshake
 
+import kotlin.coroutines.CoroutineContext
+
+import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineCapability
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.plugins.websocket.WebSocketCapability
+import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.InternalAPI
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketExtension
-import io.ktor.websocket.WebSocketSession
+import io.ktor.websocket.readText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import kotlin.coroutines.CoroutineContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
-/**
- * In-memory [DefaultWebSocketSession] (pass-through for Ktor's convertSessionToDefault)
- * backed by two channels. [feed] writes server frames: a Close frame completes
- * [closeReason] with its exact reason and ends [incoming] (the channel the gateway
- * actually reads), mirroring how a real session terminates on a remote close.
- */
-internal class FakeWebSocketSession : WebSocketSession, DefaultWebSocketSession {
+import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
+
+// One millisecond gives zero initial jitter and exact integer ticks in virtual time.
+internal const val IMMEDIATE_HELLO = """{"op":10,"d":{"heartbeat_interval":1}}"""
+internal const val RESUMABLE_READY =
+    """{"op":0,"t":"READY","s":1,"d":{"v":10,"session_id":"test-session","resume_gateway_url":"wss://resume.example/abc"}}"""
+
+/** Delivers server frames directly so no relay coroutine can outlive a test. */
+internal class FakeWebSocketSession : DefaultWebSocketSession {
     override val coroutineContext: CoroutineContext = Dispatchers.Unconfined
     override var masking: Boolean = false
     override var maxFrameSize: Long = 64 * 1024
@@ -43,19 +55,19 @@ internal class FakeWebSocketSession : WebSocketSession, DefaultWebSocketSession 
     override val outgoing: Channel<Frame> = Channel(Channel.UNLIMITED)
     override val extensions: List<WebSocketExtension<out Any>> = emptyList()
 
-    private val writeIncoming: Channel<Frame> = Channel(Channel.UNLIMITED)
-
-    init {
-        launch {
-            for (frame in writeIncoming) {
-                if (frame is Frame.Close) {
-                    if (!closeReason.isCompleted) closeReason.complete(frame.toCloseReason())
-                    incoming.close()
-                } else {
-                    incoming.trySend(frame)
-                }
-            }
+    fun feed(frame: Frame) {
+        if (frame is Frame.Close) {
+            closeReason.complete(frame.toCloseReason())
+            incoming.close()
+        } else {
+            incoming.trySend(frame)
         }
+    }
+
+    override suspend fun send(frame: Frame) {
+        outgoing.send(frame)
+        // Echo the local close so the gateway receive loop can finish.
+        if (frame is Frame.Close) feed(frame)
     }
 
     // Ktor 3's Frame.Close carries the reason as payload: 2-byte code + UTF-8 message.
@@ -70,34 +82,25 @@ internal class FakeWebSocketSession : WebSocketSession, DefaultWebSocketSession 
         return CloseReason(code, message)
     }
 
-    /** Delivers a server frame to the gateway (Text or Close). */
-    fun feed(frame: Frame) {
-        writeIncoming.trySend(frame)
-    }
+    override suspend fun flush() = Unit
 
-    override suspend fun flush() {
-    }
-
+    @Deprecated("Use close() to finish a WebSocket session.")
     override fun terminate() {
-        writeIncoming.close()
+        closeReason.complete(CloseReason(1000, ""))
         incoming.close()
         outgoing.close()
-        if (!closeReason.isCompleted) closeReason.complete(CloseReason(1000, ""))
     }
 
-    override fun start(extensions: List<WebSocketExtension<*>>) {
-    }
+    override fun start(negotiatedExtensions: List<WebSocketExtension<*>>) = Unit
 }
 
-/**
- * Engine that answers upgrade requests from a script. Ktor 3's WebSockets plugin reads the
- * refusal from the response (status != 101 with the request body still a WebSocketContent),
- * so a plain 429 [HttpResponseData] produces the same exception production sees.
- */
+/** Records each attempt before invoking the response script, including refused upgrades. */
 internal class ScriptedEngine(
     private val nextResponse: (HttpRequestData) -> HttpResponseData,
 ) : HttpClientEngine {
-    var upgradeCalls = 0
+    val upgradeUrls = mutableListOf<String>()
+    val upgradeCalls: Int get() = upgradeUrls.size
+
     // Ktor derives the engine's closed state from the Job in its coroutine context:
     // without one the engine reports itself closed before the first request.
     private val job = SupervisorJob()
@@ -110,8 +113,45 @@ internal class ScriptedEngine(
         job.cancel()
     }
 
-    override suspend fun execute(request: HttpRequestData): HttpResponseData {
-        upgradeCalls++
-        return nextResponse(request)
+    override suspend fun execute(data: HttpRequestData): HttpResponseData {
+        upgradeUrls.add(data.url.toString())
+        return nextResponse(data)
     }
 }
+
+internal fun newGateway(engine: ScriptedEngine, token: String = "t"): GatewayWebSocket = GatewayWebSocket(
+    token = token,
+    os = "Android",
+    browser = "b",
+    device = "d",
+    clientFactory = { HttpClient(engine) { install(WebSockets) } },
+)
+
+internal fun rateLimitResponse(retryAfterSeconds: Long?): HttpResponseData = HttpResponseData(
+    statusCode = HttpStatusCode.TooManyRequests,
+    requestTime = GMTDate(),
+    headers = retryAfterSeconds?.let { headersOf(HttpHeaders.RetryAfter, it.toString()) } ?: Headers.Empty,
+    version = HttpProtocolVersion.HTTP_1_1,
+    body = ByteArray(0),
+    callContext = Dispatchers.Unconfined + SupervisorJob(),
+)
+
+internal fun upgradeResponse(session: FakeWebSocketSession): HttpResponseData = HttpResponseData(
+    statusCode = HttpStatusCode.SwitchingProtocols,
+    requestTime = GMTDate(),
+    headers = Headers.Empty,
+    version = HttpProtocolVersion.HTTP_1_1,
+    body = session,
+    callContext = Dispatchers.Unconfined + SupervisorJob(),
+)
+
+internal fun drain(session: FakeWebSocketSession): List<String> = buildList {
+    while (true) {
+        val frame = session.outgoing.tryReceive().getOrNull() ?: break
+        if (frame is Frame.Text) add(frame.readText())
+    }
+}
+
+internal fun framesOfOp(frames: List<String>, op: Int): List<JsonObject> =
+    frames.map { Json.parseToJsonElement(it).jsonObject }
+        .filter { it["op"]?.jsonPrimitive?.intOrNull == op }
