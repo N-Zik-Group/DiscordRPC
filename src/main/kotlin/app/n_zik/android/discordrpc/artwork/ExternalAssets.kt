@@ -68,7 +68,7 @@ suspend fun fetchExternalAsset(
     Timber.tag("ExtAssets").d("Uploading external asset: ...$imageId")
 
     // Cancellable on purpose (upstream parity): the caller's job (the setActivity image
-    // resolution, a new event, a clear, a close) owns the cancellation — no NonCancellable
+    // resolution, a new event, a clear, a close) owns the cancellation - no NonCancellable
     //
     // shield, so a cancelled upload never lands in the cache or re-sends a stale presence.
     return try {
@@ -93,7 +93,7 @@ suspend fun fetchExternalAsset(
         }
         result
     } catch (e: CancellationException) {
-        // Propagate the cancellation (the caller's job owns it) — nothing is cached,
+        // Propagate the cancellation (the caller's job owns it) - nothing is cached,
         // nothing is logged as a network failure.
         throw e
     } catch (e: Exception) {

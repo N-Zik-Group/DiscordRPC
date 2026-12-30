@@ -25,7 +25,7 @@ import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
  *
  * Failure is injected with a ktor client plugin that throws in the request pipeline
  * (before any engine I/O), so every connection attempt fails synchronously on the test
- * thread and the whole backoff (1s, 2s, 4s, ...) runs on the test's virtual clock —
+ * thread and the whole backoff (1s, 2s, 4s, ...) runs on the test's virtual clock -
  * no real network, no cross-thread races, no flakiness.
  */
 class GatewayWebSocketMaxAttemptsTest {
@@ -64,7 +64,7 @@ class GatewayWebSocketMaxAttemptsTest {
     )
 
     private fun TestScope.driveUntilAbandoned(gateway: GatewayWebSocket) {
-        // Backoff sequence is 1s, 2s, 4s, 8s, 16s, 32s, 60s — 65s per pass covers it.
+        // Backoff sequence is 1s, 2s, 4s, 8s, 16s, 32s, 60s - 65s per pass covers it.
         // Bounded: a stuck failure path must fail the test loudly, not spin forever.
         var passes = 0
         while (!gateway.reconnectAbandoned.value && passes < 50) {
@@ -121,7 +121,7 @@ class GatewayWebSocketMaxAttemptsTest {
             gateway.connect()
             assertFalse(gateway.reconnectAbandoned.value)
 
-            // The first failure is delivered from a real dispatcher thread — wait (bounded)
+            // The first failure is delivered from a real dispatcher thread - wait (bounded)
             // for the first automatic retry to be scheduled. No virtual time is advanced
             //
             // here: advancing it would fire the just-scheduled retry delay prematurely.

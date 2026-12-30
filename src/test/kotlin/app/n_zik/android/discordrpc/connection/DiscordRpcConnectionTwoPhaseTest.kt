@@ -26,8 +26,8 @@ import app.n_zik.android.discordrpc.artwork.stableLargeAndSmall
  * Two-phase presence tests (item 4): setActivity sends the text-only presence IMMEDIATELY
  * and resolves the images in a cancellable job, re-sending with the resolved assets only if
  * the write still won the race. The upload is cancelled by a newer setActivity with
- * DIFFERENT (or no) images, by clearActivity and by close/closeDirect — a newer setActivity
- * with the SAME images (the app's refresh tick) keeps the in-flight upload running — and a
+ * DIFFERENT (or no) images, by clearActivity and by close/closeDirect - a newer setActivity
+ * with the SAME images (the app's refresh tick) keeps the in-flight upload running - and a
  * cancelled upload never writes to the cache. Once an image has resolved, same-image ticks
  * reuse the remembered asset and send the complete presence in a single send.
  */
@@ -58,10 +58,10 @@ class DiscordRpcConnectionTwoPhaseTest {
     /**
      * An mp: image needs no network round-trip, but the two-phase contract still applies:
      * the text-only presence lands immediately and the (instant) resolution re-sends with
-     * the asset — the mp: path shares the same code path as the upload path.
+     * the asset - the mp: path shares the same code path as the upload path.
      */
     @Test
-    fun `an mp image sends twice — text only first, then with the asset`() = runTest {
+    fun `an mp image sends twice - text only first, then with the asset`() = runTest {
         val previous = DiscordRpc.backgroundDispatcher
         DiscordRpc.backgroundDispatcher = UnconfinedTestDispatcher(testScheduler)
         try {
@@ -111,7 +111,7 @@ class DiscordRpcConnectionTwoPhaseTest {
     /**
      * Failed-upload regression: a failed upload must NOT fall back to the raw URL (Discord
      * cannot render it) and must NOT be cached (a cached raw URL would poison the
-     * resolution for this artwork forever — the image stays dead until a token change).
+     * resolution for this artwork forever - the image stays dead until a token change).
      * The phase-1 text-only presence stays; the next update (the app's 5 s tick) retries
      * the upload on a cache miss and the presence then carries the image.
      */
@@ -136,7 +136,7 @@ class DiscordRpcConnectionTwoPhaseTest {
             assertEquals(0, ArtworkCache.size, "a failed upload must NOT be cached (no raw-URL poisoning)")
 
             // The next update (the app's 5 s refresh tick on the same artwork) must RETRY
-            // the upload — a cache miss.
+            // the upload - a cache miss.
             connection.setActivity(name = "Song A", largeImage = "http://img.example/a.png", details = "t5")
             testScheduler.advanceTimeBy(500) // setActivity's 500 ms limit (virtual time)
             testScheduler.runCurrent()
@@ -298,7 +298,7 @@ class DiscordRpcConnectionTwoPhaseTest {
 
     /**
      * PW-7 regression: the app re-sends the SAME artwork every refresh tick (5 s) to move
-     * the timestamps. A same-image supersede must NOT cancel the in-flight upload — an
+     * the timestamps. A same-image supersede must NOT cancel the in-flight upload - an
      * unconditional cancel killed a slow first upload on every tick, so the presence stayed
      * image-less indefinitely while playback was stable. The activityId guard still drops
      * the first tick's stale second send; the finished upload lands in the cache and the

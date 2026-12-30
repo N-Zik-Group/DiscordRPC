@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 /**
  * ArtworkCache in-flight dedup tests: concurrent getOrFetch calls for the same key share
  * ONE fetch (duplicate uploads of the same artwork hit Discord's external-assets rate
- * limit — the app's 5 s refresh tick and the advanced-settings re-sync can both resolve
+ * limit - the app's 5 s refresh tick and the advanced-settings re-sync can both resolve
  * the same URL at once), and a cancelled in-flight fetch releases the slot so the next
  * caller starts a fresh fetch.
  */
@@ -33,7 +33,7 @@ class ArtworkCacheInFlightTest {
             }
         }
         // The joiner arrives while the fetch is in flight (a 5 s tick on the same
-        // artwork) — it must NOT start a second fetch.
+        // artwork) - it must NOT start a second fetch.
         val joiner = async(dispatcher) {
             ArtworkCache.getOrFetch("shared-key") {
                 fetches++

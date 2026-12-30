@@ -26,14 +26,14 @@ import app.n_zik.android.discordrpc.DiscordRpc
 import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
 
 /**
- * close() used to run `runBlocking { session?.close() }` — a blocking call reachable from Main
+ * close() used to run `runBlocking { session?.close() }` - a blocking call reachable from Main
  * via DiscordRpcConnection.closeDirect(). It now launches on the class's own CoroutineScope
  * ([DiscordRpc.backgroundDispatcher]) instead, so the caller is never blocked waiting for the
  * network close handshake.
  *
  * A full regression test proving the caller thread is never blocked would require mocking ktor's
  * DefaultClientWebSocketSession (a complex external type with no test seam) to simulate a slow
- * close — judged disproportionate for this hygiene fix. This test instead locks down the
+ * close - judged disproportionate for this hygiene fix. This test instead locks down the
  * observable, currently-testable contract: close() is safe to call repeatedly and never leaves
  * the instance's root Job cancelled (job lifecycle is intentionally untouched by this fix).
  */
@@ -51,7 +51,7 @@ class GatewayWebSocketCloseTest {
     }
 
     /**
-     * close() must release the injected http client (upstream parity: DiscordGateway.closeHttp) —
+     * close() must release the injected http client (upstream parity: DiscordGateway.closeHttp) -
      * every connection cycle (token change, manager stop) creates a fresh client, so a client
      * that is never closed leaks its engine per cycle. The client is built on a recording engine
      * plus a recorder plugin: HttpClient.close() closes the installed AutoCloseable plugin

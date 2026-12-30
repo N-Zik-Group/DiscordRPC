@@ -29,7 +29,7 @@ import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
  * must NOT trigger an automatic reconnect (1000 clean remote close, 4004 invalid token, 4014 invalid
  * shard). The helpers under test are pure functions, so no dispatcher or network is involved.
  * The gateway is built on a recording engine (never a real OkHttp-backed client, which would be
- * created — and leaked — per test instance).
+ * created - and leaked - per test instance).
  */
 class GatewayWebSocketReconnectPolicyTest {
 

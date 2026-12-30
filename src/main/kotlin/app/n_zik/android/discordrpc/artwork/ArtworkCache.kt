@@ -20,13 +20,13 @@ internal object ArtworkCache {
     /**
      * In-flight fetch per key: concurrent [getOrFetch] calls for the same image share ONE
      * fetch instead of each uploading the same artwork (concurrent duplicate uploads hit
-     * Discord's external-assets rate limit — the app's 5 s refresh tick and the advanced
+     * Discord's external-assets rate limit - the app's 5 s refresh tick and the advanced
      * settings re-sync can both resolve the same URL at once). The owner publishes the
      * outcome to the joiners and releases the slot on completion, cancellation or failure.
      */
     private val inFlight = mutableMapOf<String, CompletableDeferred<String?>>()
 
-    /** Number of cached entries (test support — the cap is otherwise unobservable). */
+    /** Number of cached entries (test support - the cap is otherwise unobservable). */
     internal val size: Int get() = synchronized(lock) { cache.size }
 
     /**

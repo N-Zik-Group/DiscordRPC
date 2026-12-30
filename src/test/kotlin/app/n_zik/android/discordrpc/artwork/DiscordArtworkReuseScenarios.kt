@@ -106,7 +106,7 @@ internal fun sameImageRepeat() = runTest {
 
         assertEquals(3, fake.presences.size, "a same-image tick must send exactly one presence")
         val tickAssets = activityOf(2, fake.presences).assets
-        assertNotNull(tickAssets, "the tick presence must carry the artwork — no image drop, no flash")
+        assertNotNull(tickAssets, "the tick presence must carry the artwork - no image drop, no flash")
         assertEquals("mp:ok", tickAssets?.largeImage, "the tick must reuse the previously uploaded asset")
         assertEquals(1, fetchCalls, "an unchanged artwork must never be re-uploaded")
         assertEquals(1, ArtworkCache.size)
@@ -328,7 +328,7 @@ internal fun stableLargeAndSmall() = runTest {
         testScheduler.runCurrent()
         assertEquals(3, fake.presences.size, "a stable large+small tick must send exactly one presence")
         val tickAssets = activityOf(2, fake.presences).assets
-        assertNotNull(tickAssets, "the stable tick must carry both assets — no image drop")
+        assertNotNull(tickAssets, "the stable tick must carry both assets - no image drop")
         assertEquals("mp:large-a", tickAssets?.largeImage)
         assertEquals("mp:icon", tickAssets?.smallImage)
         assertEquals(2, fetches.size, "a stable tick must not re-fetch either image")
@@ -394,7 +394,7 @@ internal fun clearRememberedArtwork() = runTest {
         assertEquals(4, fake.presences.size, "the post-clear tick takes the two-phase path again (text-only then asset)")
         assertNull(
             activityOf(2, fake.presences).assets,
-            "the post-clear tick must start text-only — the previous account's asset is not reusable",
+            "the post-clear tick must start text-only - the previous account's asset is not reusable",
         )
         assertEquals("mp:ok", activityOf(3, fake.presences).assets?.largeImage)
         assertEquals(1, ArtworkCache.size, "the re-upload must be cached again")

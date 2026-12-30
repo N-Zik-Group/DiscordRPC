@@ -12,7 +12,7 @@ import app.n_zik.android.discordrpc.gateway.GatewayWebSocket
 /**
  * Locks down the [DiscordRpc.backgroundDispatcher] injection seam (issue #606, Goal G5):
  * the module defaults to Dispatchers.IO so it works standalone, and every scope derived
- * from the seam picks the dispatcher up at construction time — which is how the host app
+ * from the seam picks the dispatcher up at construction time - which is how the host app
  * wires NzikDispatchers.DATA once at startup (MainApplication.onCreate).
  */
 class DiscordRpcBackgroundDispatcherTest {

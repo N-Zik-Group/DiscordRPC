@@ -23,7 +23,7 @@ class ArtworkCacheCapTest {
             ArtworkCache.size <= 128,
             "inserting above the cap must evict down to the cap (size=${ArtworkCache.size})",
         )
-        // Spec constraint: the test asserts the bound only — the eviction order of
+        // Spec constraint: the test asserts the bound only - the eviction order of
         // ConcurrentHashMap.keys is not guaranteed (upstream trimCache parity), so no
         //
         // specific surviving key is asserted.

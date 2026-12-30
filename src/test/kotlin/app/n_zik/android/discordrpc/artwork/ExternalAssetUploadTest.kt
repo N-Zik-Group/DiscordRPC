@@ -35,7 +35,7 @@ import app.n_zik.android.discordrpc.DiscordRpc
 
 /**
  * Real upload path tests (review gap, items 4/11): [fetchExternalAsset] is the production
- * external-asset upload — the two-phase tests cover it only through the `externalAssetFetcher`
+ * external-asset upload - the two-phase tests cover it only through the `externalAssetFetcher`
  * test seam, so the cancellable contract of the REAL function (a CancellationException
  * propagates, the request never completes, nothing is cached) and the unified application id
  * in the upload URL are pinned here against a scripted Ktor engine.
