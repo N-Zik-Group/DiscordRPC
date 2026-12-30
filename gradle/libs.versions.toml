@@ -25,7 +25,7 @@ tooling-jose4j = { module = "org.bitbucket.b_c:jose4j", version = "0.9.7" }
 tooling-jdom = { module = "org.jdom:jdom2", version = "2.0.6.1" }
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.22.0" }
 
-android-json = { module = "org.json:json", version = "20260719" }
+android-json = { module = "org.json:json", version = "20261213" }
 ktor-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
 ktor-okhttp = { group = "io.ktor", name = "ktor-client-okhttp", version.ref = "ktor" }
 ktor-content-negotiation = { group = "io.ktor", name = "ktor-client-content-negotiation", version.ref = "ktor" }
