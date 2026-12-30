@@ -1,7 +1,7 @@
 # Consumer rules for the discordrpc module (item 16).
 #
 # The upstream block this mirrors (Metrolist app/proguard-rules.pro L184-188) keeps
-# DiscordRpcManager + its JNI `native <methods>` — there is no JNI layer in this fork,
+# DiscordRpcManager + its JNI `native <methods>` - there is no JNI layer in this fork,
 # so the keep is restricted to the module's PUBLIC API that the host app links against.
 # Internal classes (ArtworkCache, RefusalHolder, the test seams) are not kept.
 

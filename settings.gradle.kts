@@ -1,6 +1,6 @@
 // Standalone build settings (root project = this repository).
 // When this repository is used as a git submodule inside N-Zik, this file is
-// NOT used — the module is built as a subproject of N-Zik's root build.
+// NOT used - the module is built as a subproject of N-Zik's root build.
 
 pluginManagement {
     repositories {

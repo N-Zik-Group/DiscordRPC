@@ -16,6 +16,13 @@
 
 <div align="center">
   
+  <p align="center">
+    <a href="build.gradle.kts"><img src="https://raw.githubusercontent.com/N-Zik-Group/N-Zik/main/assets/stats/badges/discordrpc-min.svg" alt="Minimum Android version and API for this library" /></a>
+    <a href="build.gradle.kts"><img src="https://raw.githubusercontent.com/N-Zik-Group/N-Zik/main/assets/stats/badges/discordrpc-compile.svg" alt="Android SDK used to compile this library" /></a>
+    <a href="build.gradle.kts"><img src="https://raw.githubusercontent.com/N-Zik-Group/N-Zik/main/assets/stats/badges/discordrpc-max.svg" alt="Declared maximum Android API for this library" /></a>
+    <a href="build.gradle.kts"><img src="https://raw.githubusercontent.com/N-Zik-Group/N-Zik/main/assets/stats/badges/discordrpc-stack.svg" alt="Library development stack" /></a>
+  </p>
+
   [![License: GPL v3](https://img.shields.io/github/license/N-Zik-Group/DiscordRPC?style=flat&color=blue)](https://www.gnu.org/licenses/gpl-3.0)
   [![CodeFactor](https://img.shields.io/codefactor/grade/github/N-Zik-Group/DiscordRPC?style=flat&label=CodeFactor)](https://www.codefactor.io/repository/github/n-zik-group/discordrpc)
 [![GitHub Code Quality](https://github.com/N-Zik-Group/DiscordRPC/actions/workflows/github-code-quality/codeql/badge.svg)](https://github.com/N-Zik-Group/DiscordRPC/actions/workflows/github-code-quality/codeql)
@@ -67,7 +74,7 @@ dependencies {
 }
 ```
 
-The host build supplies plugin versions and the `libs` catalog. Compare its aliases with [the library catalog](gradle/libs.versions.toml) and [module build file](build.gradle.kts) before syncing. The library targets Java 21, compiles against Android SDK 37 and supports API 24 or later.
+The host build supplies plugin versions and the `libs` catalog. Compare its aliases with [the library catalog](gradle/libs.versions.toml) and [module build file](build.gradle.kts) before syncing. The module build file defines the Java target, compile SDK and minimum Android API.
 
 ## Verify the integration
 
