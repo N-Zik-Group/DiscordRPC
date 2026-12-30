@@ -1,5 +1,5 @@
-name: 👾 Bug report
-description: Make a bug report to help us improve DiscordRPC
+name: 🐛 Bug report
+description: Report a Discord Rich Presence connection or activity problem on Android.
 title: "[BUG]: "
 labels: ["bug"]
 assignees:
@@ -9,49 +9,52 @@ body:
   - type: markdown
     attributes:
       value: |
-        ****
-        ### ❗ READ BEFORE SUBMITTING ❗
+        ### 🐛 Bug report
 
-        DiscordRPC is an Android library — in practice it is consumed by the **N-Zik** app.
-        If you found the bug through N-Zik, fill in the *Host app* field below so we can
-        reproduce it in the right context.
-        ****
+        📝 [Issue guide](https://github.com/N-Zik-Group/DiscordRPC/issues/11) · 🔎 [Search open and closed issues](https://github.com/N-Zik-Group/DiscordRPC/issues?q=is%3Aissue) · 📋 [Browse issue views](https://github.com/N-Zik-Group/DiscordRPC/issues/views)
+
+        Tell us if the problem started on the first connection, during an activity change or after reconnecting.
+
+        For general Android app issues, use the [N-Zik Mobile forms](https://github.com/N-Zik-Group/N-Zik/issues/new/choose).
+
+        > **This issue is public.** Never share a Discord token. Remove personal information, credentials and session details from screenshots and logs.
+        > [Report security vulnerabilities privately](https://github.com/N-Zik-Group/DiscordRPC/security/advisories/new).
 
   - type: checkboxes
     id: prerequisites
     attributes:
-      label: 📝 Before submitting
-      description: Please verify the following steps before submitting your issue. Completing these steps may fix problems!
+      label: ✅ Before you submit
+      description: Use a short, specific title and keep the labels assigned by the form.
       options:
-        - label: I have checked for already existing issues.
+        - label: I searched open and closed issues for this problem.
           required: true
-        - label: I am using the latest commit of DiscordRPC.
+        - label: I tested the latest commit of DiscordRPC.
           required: true
 
   - type: input
     id: version-number
     attributes:
-      label: 🏷️ Version / Commit
-      description: Please specify the version or commit of DiscordRPC affected.
-      placeholder: "e.g. commit a1b2c3d — or 'latest main'"
+      label: 🏷️ Library version or commit
+      description: Enter the DiscordRPC version or commit hash you tested.
+      placeholder: Version or short commit hash
     validations:
       required: true
 
   - type: input
     id: host-app
     attributes:
-      label: 📱 Host App (Optional)
-      description: Which app was the library running in when the bug occurred?
-      placeholder: "e.g. N-Zik 3.4.5 (Beta)"
+      label: 📱 Host app (optional)
+      description: Which app used the library? Include its version and build type if known.
+      placeholder: App name, version and build type
     validations:
       required: false
 
   - type: input
     id: android-version
     attributes:
-      label: 🤖 Android Version
-      description: On which Android version does the bug occur?
-      placeholder: "e.g. Android 14 (API 34)"
+      label: 🤖 Android version (optional)
+      description: Which version of Android was running on the device?
+      placeholder: Android version or API level
     validations:
       required: false
 
@@ -63,40 +66,38 @@ body:
   - type: textarea
     id: description
     attributes:
-      label: 👾 Bug description
-      description: Clearly describe the bug you are experiencing.
-      placeholder: |
-        I want to use the '...' feature but '...'
+      label: 🐛 Bug description
+      description: Describe the connection or activity change and what Discord showed.
+      placeholder: After reconnecting, Discord still shows the previous track.
     validations:
       required: true
 
   - type: textarea
     id: reproduction
     attributes:
-      label: 🔄 How to reproduce
-      description: Provide step-by-step instructions on how to trigger the bug.
+      label: 🔄 Steps to reproduce
+      description: List the steps to connect, change activity or reconnect. Use invented data for examples.
       placeholder: |
-        1. Open '...'
-        2. Do '...'
-        3. Boom! Error happens
+        1. Start playback with Rich Presence enabled.
+        2. Disconnect and reconnect.
+        3. Start a different track.
     validations:
       required: true
 
   - type: textarea
     id: expected-behavior
     attributes:
-      label: ✨ Expected Behavior
-      description: What do you expect to happen instead?
-      placeholder: |
-        I expected that '...' would '...'
+      label: ✨ Expected behavior
+      description: What did you expect to happen?
+      placeholder: Discord shows the new track after reconnecting.
     validations:
       required: true
 
   - type: textarea
     id: media
     attributes:
-      label: 📸 Media (Optional)
-      description: Add screenshots or screen recordings to help us see the bug in action.
+      label: 📸 Screenshots or recordings (optional)
+      description: Hide account details, tokens and private activity before sharing a screenshot or recording.
     validations:
       required: false
 
@@ -108,12 +109,9 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: 📜 Logcat / Timber logs (Optional)
-      description: |
-        The library logs via Timber — paste the relevant logcat output here, it often
-        pinpoints the problem directly (e.g. `adb logcat | grep -i discord`).
-      placeholder: |
-        Paste the logcat output here, or leave empty if nothing was logged
+      label: 📜 Logcat or Timber logs (optional)
+      description: Filter Logcat with `adb logcat | grep -i discord` or your IDE. Share only the lines that show the problem.
+      placeholder: Remove all Discord tokens, credentials and session details first.
     validations:
       required: false
 

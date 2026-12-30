@@ -1,5 +1,5 @@
 name: 💡 Feature request
-description: Suggest an idea to help us improve DiscordRPC
+description: Suggest an improvement to the Discord Rich Presence library for Android.
 title: "[Feature]: "
 labels: ["enhancement"]
 assignees:
@@ -9,29 +9,34 @@ body:
   - type: markdown
     attributes:
       value: |
-        ****
-        ### 💡 READ BEFORE SUBMITTING 💡
+        ### 💡 Feature request
 
-        Thanks for taking the time to suggest an idea for DiscordRPC!
-        In-depth details will help us understand your vision and implement it better.
+        📝 [Issue guide](https://github.com/N-Zik-Group/DiscordRPC/issues/11) · 🔎 [Search open and closed issues](https://github.com/N-Zik-Group/DiscordRPC/issues?q=is%3Aissue) · 📋 [Browse issue views](https://github.com/N-Zik-Group/DiscordRPC/issues/views)
+
+        Explain what you want to do, who would benefit and why.
+
+        For general Android app issues, use the [N-Zik Mobile forms](https://github.com/N-Zik-Group/N-Zik/issues/new/choose).
+
+        > **This issue is public.** Never share a Discord token. Remove personal information, credentials and session details from screenshots and logs.
+        > [Report security vulnerabilities privately](https://github.com/N-Zik-Group/DiscordRPC/security/advisories/new).
 
   - type: checkboxes
     id: prerequisites
     attributes:
-      label: 📝 Before submitting
-      description: Please verify the following step before submitting your request.
+      label: ✅ Before you submit
+      description: Use a short, specific title and keep the labels assigned by the form.
       options:
-        - label: I have checked for already existing feature requests.
+        - label: I searched open and closed issues for similar requests.
           required: true
 
   - type: checkboxes
     id: impact-assessment
     attributes:
-      label: 📊 Impact Assessment
-      description: Would this feature benefit many users or is it a niche use case?
+      label: 📊 Who would benefit?
+      description: Choose the option that best describes the audience for this change.
       options:
-        - label: "This would benefit many users"
-        - label: "This is for a specific/niche use case"
+        - label: This would benefit many users
+        - label: This would help people with a specific use case
 
   - type: markdown
     attributes:
@@ -41,49 +46,42 @@ body:
   - type: textarea
     id: context
     attributes:
-      label: 📱 Context Information (Optional)
-      description: If this request is specific to a certain host app or use case, please specify it here.
-      placeholder: |
-        Host app: e.g. N-Zik
-        Use case: ...
+      label: 📱 Host app and use case (optional)
+      description: Name the host app and describe the connection or activity update you want to improve. Leave out tokens and session data.
     validations:
       required: false
 
   - type: textarea
     id: problem-statement
     attributes:
-      label: 🎯 Problem Statement
-      description: What problem does this feature solve? What's your use case?
-      placeholder: |
-        I want to do '...' because '...', and currently I can only do '...'
+      label: 🎯 Problem
+      description: What are you trying to do? Explain what gets in the way and who else is affected.
+      placeholder: My app updates several activity fields in quick succession.
     validations:
       required: true
 
   - type: textarea
     id: suggested-solution
     attributes:
-      label: ✨ Description or Suggested Solution
-      description: Describe the feature/solution you'd like. A clear and concise description of what you want to happen.
-      placeholder: |
-        Add a '...' method so host apps can '...'
+      label: ✨ Suggested solution
+      description: Describe the change and how someone would use it.
+      placeholder: Provide a method to send related changes in one activity update.
     validations:
       required: true
 
   - type: textarea
     id: alternatives
     attributes:
-      label: 🔄 Alternatives
-      description: Describe alternatives you've considered. A clear and concise description of any alternative solutions or features you've considered.
-      placeholder: |
-        Currently, I have to '...' which is '...', or use '...' to do the same
+      label: 🔄 Alternatives (optional)
+      description: What workarounds or other approaches have you considered? What are their limits?
     validations:
       required: false
 
   - type: textarea
     id: related-links
     attributes:
-      label: 🔗 Related Links & References (Optional)
-      description: Add links to similar features in other libraries, mockups, or any other references that help understand this feature request.
+      label: 🔗 Related links and examples (optional)
+      description: Link to a library, mockup or public API documentation that illustrates the idea.
     validations:
       required: false
 
